@@ -9,7 +9,7 @@
 // pin the terminal states and the three ways it gives up: no progress, the same
 // action over and over, and the caps.
 //
-// Run: node host/test/jev-navigator.test.ts
+// Run: node host/test/navigator.test.ts
 
 import fs from "node:fs";
 import os from "node:os";
@@ -24,9 +24,9 @@ import {
   navigatesAway,
   urlContradicts,
   valueFitsField,
-} from "../jev/navigator.ts";
-import { isCompatible } from "../jev/actions.ts";
-import { resolveConfig } from "../jev/config.ts";
+} from "../core/navigator.ts";
+import { isCompatible } from "../core/actions.ts";
+import { resolveConfig } from "../core/config.ts";
 import { errorMessage } from "../errors.ts";
 import { textOf } from "../text.ts";
 import type {
@@ -34,13 +34,13 @@ import type {
   Answers,
   ClaudeQuestion,
   DecideResult,
-  JevClient,
-  JevQuestion,
-  JevQuestions,
+  DecisionClient,
+  DecisionQuestion,
+  DecisionQuestions,
   Row,
   ScrollState,
   ToolArgs,
-} from "../jev/types.ts";
+} from "../core/types.ts";
 
 const results: Array<{ name: string; ok: boolean; err?: string }> = [];
 async function check(name: string, fn: () => unknown): Promise<void> {
@@ -61,7 +61,7 @@ function eq(a: unknown, b: unknown, msg: string): void {
 }
 
 const CFG = {
-  ...resolveConfig({ OPENROUTER_API_KEY: "k" }, {}),
+  ...resolveConfig({ OPENROUTER_API_KEY: "k" }),
   tracesDir: fs.mkdtempSync(path.join(os.tmpdir(), "jev-trace-")),
 };
 
@@ -85,7 +85,7 @@ const choice = (c: string, conf: number, probs?: Record<string, number>): Answer
 });
 const noul = (p: number): Answer => ({ type: "noul", noul: p, confidence: Math.abs(p - 0.5) * 2 });
 /** A choice question's options. */
-const crit = (q: JevQuestion | undefined): Record<string, string> => (q?.criteria ?? {}) as Record<string, string>;
+const crit = (q: DecisionQuestion | undefined): Record<string, string> => (q?.criteria ?? {}) as Record<string, string>;
 // Every step now carries a `satisfied` noul in the same request; this is the
 // "not finished yet" answer that most steps give.
 const notYet = noul(0.02);
@@ -303,7 +303,7 @@ function renderPage(rows: Row[]): string {
 /**
  * A fake browser: enough of the observation tools to drive the loop.
  *
- * Serves jev_snapshot like a current extension; `legacy: true` makes it answer
+ * Serves browser_snapshot like a current extension; `legacy: true` makes it answer
  * like one that predates it, so the three-call fallback is driven instead.
  */
 /** What the fake page holds; tests reach in and change it between steps. */
@@ -346,8 +346,8 @@ function fakeBrowser({
   const callTool: FakeCallTool = async (name, args) => {
     calls.push({ name, args });
     switch (name) {
-      case "jev_snapshot":
-        if (legacy) return text("Error: Unknown tool: jev_snapshot");
+      case "browser_snapshot":
+        if (legacy) return text("Error: Unknown tool: browser_snapshot");
         return text(
           JSON.stringify({
             url: state.url,
@@ -367,8 +367,8 @@ function fakeBrowser({
           JSON.stringify({ availableTabs: [{ tabId: 1, title: state.title, url: state.url }], tabGroupId: 1 }) +
             "\n\nprose\n",
         );
-      case "jev_act":
-        if (legacy) return text("Error: Unknown tool: jev_act");
+      case "browser_act":
+        if (legacy) return text("Error: Unknown tool: browser_act");
         if (state.staleRefs?.has(args["ref"]))
           return text(`Error: stale: ${String(args["ref"])} is no longer on the page`);
         if (state.coveredRefs?.has(args["ref"]))
@@ -398,10 +398,10 @@ interface SeenState {
   [key: string]: unknown;
 }
 
-type Scripted = Answers | ((state: SeenState, questions: JevQuestions) => Answers);
+type Scripted = Answers | ((state: SeenState, questions: DecisionQuestions) => Answers);
 
-interface FakeClient extends JevClient {
-  seen: Array<{ state: SeenState; questions: JevQuestions }>;
+interface FakeClient extends DecisionClient {
+  seen: Array<{ state: SeenState; questions: DecisionQuestions }>;
 }
 
 function fakeClient(script: Scripted[]): FakeClient {
@@ -480,7 +480,7 @@ await check("the sensitive gate stops BEFORE the browser is touched", async () =
   const out = await navigate(browser.callTool, client, CFG, { tabId: 1, goal: "clean up", success_criteria: "done" });
   eq(out.status, "needs_help", "status");
   assert(
-    !browser.calls.some((c) => ["computer", "form_input", "jev_act"].includes(c.name)),
+    !browser.calls.some((c) => ["computer", "form_input", "browser_act"].includes(c.name)),
     "an action was performed despite the gate",
   );
 });
@@ -503,7 +503,7 @@ await check("needs_value stops without acting and says what is missing", async (
   });
   eq(out.status, "needs_value", "status");
   assert(out.reason?.includes("Search"), "names the field");
-  assert(!browser.calls.some((c) => c.name === "form_input" || c.name === "jev_act"), "nothing was typed");
+  assert(!browser.calls.some((c) => c.name === "form_input" || c.name === "browser_act"), "nothing was typed");
 });
 
 await check("a blocked domain sends nothing to the provider at all", async () => {
@@ -570,7 +570,7 @@ await check("a link click waits for its navigation, not for the dropdown closing
   });
   const inner = browser.callTool;
   const callTool: FakeCallTool = async (name, args) => {
-    if (name === "jev_snapshot" && pending > 0 && --pending === 0) {
+    if (name === "browser_snapshot" && pending > 0 && --pending === 0) {
       browser.state.url = "https://app.test/whatlinkshere";
       browser.state.title = "What links here";
     }
@@ -622,7 +622,7 @@ await check("one snapshot call per observation, and none of the old three", asyn
   const names = browser.calls.map((c) => c.name);
   // A BLOCKED step also takes one mapped look (decideExplored) before handing
   // back; that is a second decision, not a second observation of the step.
-  const plain = browser.calls.filter((c) => c.name === "jev_snapshot" && !c.args["map"]);
+  const plain = browser.calls.filter((c) => c.name === "browser_snapshot" && !c.args["map"]);
   eq(plain.length, 1, "one snapshot");
   assert(
     !names.some((n) => ["read_page", "get_page_text", "tabs_context_mcp"].includes(n)),
@@ -630,7 +630,7 @@ await check("one snapshot call per observation, and none of the old three", asyn
   );
 });
 
-await check("an extension without jev_snapshot falls back once, then stops asking", async () => {
+await check("an extension without browser_snapshot falls back once, then stops asking", async () => {
   // An unreloaded extension answers Unknown tool. The loop must still work,
   // and must not spend a failed round trip on every observation after that.
   let clicks = 0;
@@ -648,7 +648,7 @@ await check("an extension without jev_snapshot falls back once, then stops askin
   ]);
   const out = await navigate(browser.callTool, client, CFG, { tabId: 1, goal: "g", success_criteria: "s" });
   eq(out.status, "done", `reason: ${out.reason}`);
-  eq(browser.calls.filter((c) => c.name === "jev_snapshot").length, 1, "asked once");
+  eq(browser.calls.filter((c) => c.name === "browser_snapshot").length, 1, "asked once");
   assert(browser.calls.filter((c) => c.name === "read_page").length >= 2, "then used the old path");
 });
 
@@ -671,10 +671,10 @@ await check("each action waits on its own event, once, without sleeping", async 
   ]);
   const out = await navigate(browser.callTool, client, CFG, { tabId: 1, goal: "g", success_criteria: "s" });
   eq(out.status, "done", `reason: ${out.reason}`);
-  const settles = browser.calls.filter((c) => c.name === "jev_settle").map((c) => c.args.expect);
+  const settles = browser.calls.filter((c) => c.name === "browser_settle").map((c) => c.args.expect);
   eq(settles.join(), "dom,navigation", "a frame settle for the button, a URL wait for the link");
   eq(
-    browser.calls.find((c) => c.name === "jev_settle" && c.args.expect === "navigation")?.args.fromUrl,
+    browser.calls.find((c) => c.name === "browser_settle" && c.args.expect === "navigation")?.args.fromUrl,
     "https://app.test/a",
     "from the page it left",
   );
@@ -704,7 +704,7 @@ await check("typing into a combobox waits for its suggestions", async () => {
     success_criteria: "s",
     values: { tag: "mobile edit" },
   });
-  const settle = browser.calls.find((c) => c.name === "jev_settle");
+  const settle = browser.calls.find((c) => c.name === "browser_settle");
   eq(settle?.args.expect, "combobox", "expect");
   eq(settle?.args.ref, "ref_7", "for that field");
 });
@@ -719,20 +719,20 @@ await check("WAIT waits for the page to change, or the old second on an old exte
     await navigate(browser.callTool, client, CFG, { tabId: 1, goal: "g", success_criteria: "s" });
     const waits = browser.calls.filter(
       (c) =>
-        (c.name === "jev_settle" && c.args.expect === "change") || (c.name === "computer" && c.args.action === "wait"),
+        (c.name === "browser_settle" && c.args.expect === "change") || (c.name === "computer" && c.args.action === "wait"),
     );
     if (legacy) eq(waits[0]?.name, "computer", "old extension: computer wait");
     else
       eq(
         `${waits[0]?.name}:${JSON.stringify(waits[0]?.args.timeoutMs)}`,
-        "jev_settle:5000",
-        "current extension: jev_settle until the page changes, up to 5 s",
+        "browser_settle:5000",
+        "current extension: browser_settle until the page changes, up to 5 s",
       );
   }
 });
 
 await check("a target that went stale is re-found by role and name, then acted on", async () => {
-  // jev_act refuses a ref that no longer names what Jev chose. The loop
+  // browser_act refuses a ref that no longer names what The model chose. The loop
   // re-observes and retries once on the row that now carries that label.
   const browser = fakeBrowser({
     rows: [row({ ref: "ref_1", role: "button", name: "Apply" })],
@@ -745,10 +745,10 @@ await check("a target that went stale is re-found by role and name, then acted o
   let acts = 0;
   const callTool: FakeCallTool = async (name, args) => {
     // The first refusal re-renders the page with a fresh ref for the button.
-    if (name === "jev_act" && ++acts === 2)
+    if (name === "browser_act" && ++acts === 2)
       assert(args.ref === "ref_9", `retried on the new ref, got ${JSON.stringify(args.ref)}`);
     const r = await inner(name, args);
-    if (name === "jev_act" && acts === 1) browser.state.rows = [row({ ref: "ref_9", role: "button", name: "Apply" })];
+    if (name === "browser_act" && acts === 1) browser.state.rows = [row({ ref: "ref_9", role: "button", name: "Apply" })];
     return r;
   };
   const client = fakeClient([
@@ -773,9 +773,9 @@ await check("a stale target whose name only lost its access-key hint is still re
   const inner = browser.callTool;
   let acts = 0;
   const callTool: FakeCallTool = async (name, args) => {
-    if (name === "jev_act") acts++;
+    if (name === "browser_act") acts++;
     const r = await inner(name, args);
-    if (name === "jev_act" && acts === 1)
+    if (name === "browser_act" && acts === 1)
       browser.state.rows = [row({ ref: "ref_9", role: "link", name: "Discuss improvements [ctrl-option-t]" })];
     return r;
   };
@@ -795,7 +795,7 @@ await check("a covered target is handed back, not retried", async () => {
   let acts = 0;
   const inner = browser.callTool;
   const callTool: FakeCallTool = async (name, args) => {
-    if (name === "jev_act") acts++;
+    if (name === "browser_act") acts++;
     return inner(name, args);
   };
   const client = fakeClient([
@@ -848,7 +848,7 @@ await check("a submit is judged on the URL, not on the text it just typed", asyn
   });
   const realRead = browser.callTool;
   const callTool: FakeCallTool = async (name, args) => {
-    if (name === "jev_snapshot" && pending > 0 && --pending === 0) {
+    if (name === "browser_snapshot" && pending > 0 && --pending === 0) {
       browser.state.url = "https://app.test/results";
       browser.state.title = "Results";
     }
@@ -998,7 +998,7 @@ await check("a DONE the page does not support keeps going instead of being belie
 });
 
 await check("the success check ends the run in the same request that spots it", async () => {
-  // Completion used to cost two extra round trips: a step where Jev chose DONE,
+  // Completion used to cost two extra round trips: a step where The model chose DONE,
   // then a separate confirmation request. Both are gone — `satisfied` rides
   // along with the step's other questions, which are evaluated in parallel.
   const browser = fakeBrowser({
@@ -1053,7 +1053,7 @@ await check("one observation per step in the steady state", async () => {
     max_steps: 4,
   });
   eq(out.steps!.length, 4, "four steps");
-  const reads = browser.calls.filter((c) => c.name === "jev_snapshot").length;
+  const reads = browser.calls.filter((c) => c.name === "browser_snapshot").length;
   // One to prime the first step, then one after each action.
   eq(reads, 5, `expected 5 snapshots for 4 steps, got ${reads}`);
 });
@@ -1186,7 +1186,7 @@ await check("a carried action that fails the gate is re-asked, never executed", 
   eq(client.seen.length, 3, "the second leg decided afresh");
   eq(out.status, "blocked", "and its own answer stands");
   eq(
-    browser.calls.filter((c) => c.name === "jev_act").length,
+    browser.calls.filter((c) => c.name === "browser_act").length,
     1,
     "only the first leg's click ran; the refused carried click never did",
   );
@@ -1316,7 +1316,7 @@ await check("usage splits Jev time from browser time", async () => {
   const browser = fakeBrowser({ rows: [row({ ref: "ref_1", role: "button", name: "Go" })] });
   const client = fakeClient([{ operation: choice("BLOCKED", 0.9), sensitive: noul(0), satisfied: notYet }]);
   const out = await navigate(browser.callTool, client, CFG, { tabId: 1, goal: "g", success_criteria: "s" });
-  assert(typeof out.usage!.jev_ms === "number", "jev_ms present");
+  assert(typeof out.usage!.decision_ms === "number", "decision_ms present");
   assert(typeof out.usage!.browser_ms === "number", "browser_ms present");
 });
 
@@ -1407,7 +1407,7 @@ await check("a failed action is re-decided on a fresh look, and the run carries 
   });
   const inner = browser.callTool;
   const callTool: FakeCallTool = async (name, args) =>
-    name === "jev_act" && args.ref === "ref_1"
+    name === "browser_act" && args.ref === "ref_1"
       ? { content: [{ type: "text", text: "Error: element is disabled" }] }
       : inner(name, args);
   const client = fakeClient([
@@ -1426,7 +1426,7 @@ await check("the same failed action chosen again hands back instead of retrying"
   let acts = 0;
   const inner = browser.callTool;
   const callTool: FakeCallTool = async (name, args) => {
-    if (name === "jev_act") {
+    if (name === "browser_act") {
       acts++;
       return { content: [{ type: "text", text: "Error: element is disabled" }] };
     }
@@ -1448,7 +1448,7 @@ await check("recoveries are bounded per subgoal", async () => {
   let acts = 0;
   const inner = browser.callTool;
   const callTool: FakeCallTool = async (name, args) => {
-    if (name === "jev_act") {
+    if (name === "browser_act") {
       acts++;
       return { content: [{ type: "text", text: "Error: element is disabled" }] };
     }
@@ -1474,7 +1474,7 @@ await check("a slow page gets one long wait before it counts as no progress", as
   const browser = fakeBrowser({ rows: [row({ ref: "ref_1", role: "button", name: "Load more" })] });
   const inner = browser.callTool;
   const callTool: FakeCallTool = async (name, args) => {
-    if (name === "jev_settle" && args.timeoutMs === 1500) browser.state.title = `Loaded ${++n}`;
+    if (name === "browser_settle" && args.timeoutMs === 1500) browser.state.title = `Loaded ${++n}`;
     return inner(name, args);
   };
   const client = fakeClient([
@@ -1765,7 +1765,7 @@ await check("fill_defaults picks the first real option for a select given no val
     fill_defaults: true,
   });
   eq(out.status, "done", `reason: ${out.reason}`);
-  const act = browser.calls.find((c) => c.name === "jev_act");
+  const act = browser.calls.find((c) => c.name === "browser_act");
   eq(act?.args.value, "soap", "the first real option, not the placeholder");
   eq(out.steps![0].defaulted_value, "soap", "the step says the value was a default");
   assert(client.seen[0].state.defaults, "Jev is told any option will do");
@@ -1796,7 +1796,7 @@ await check("fill_defaults never makes up text", async () => {
     fill_defaults: true,
   });
   eq(out.status, "needs_value", "status");
-  assert(!browser.calls.some((c) => c.name === "jev_act"), "nothing was typed");
+  assert(!browser.calls.some((c) => c.name === "browser_act"), "nothing was typed");
 });
 
 await check("questions are answered with final_check in one extra request", async () => {
@@ -1930,7 +1930,7 @@ await check("waiting on slow content is not taken for a loop or for no progress"
   const browser = fakeBrowser({ rows: [row({ ref: "ref_1", role: "button", name: "Search" })] });
   let waits = 0;
   const callTool: typeof browser.callTool = async (name, args) => {
-    if (name === "jev_settle" && args.expect === "change" && ++waits === 3) {
+    if (name === "browser_settle" && args.expect === "change" && ++waits === 3) {
       browser.state.rows = [...browser.state.rows, row({ ref: "ref_2", role: "link", name: "Blue running shoes" })];
     }
     return browser.callTool(name, args);
@@ -1954,7 +1954,7 @@ await check("a WAIT never runs past the call's time budget", async () => {
   const browser = fakeBrowser({ rows: [row({ ref: "ref_1", role: "button", name: "Go" })] });
   const client = fakeClient([{ operation: choice("WAIT", 0.9), sensitive: noul(0), satisfied: notYet }]);
   await navigate(browser.callTool, client, CFG, { tabId: 1, goal: "g", success_criteria: "s", max_ms: 3000 });
-  const wait = browser.calls.find((c) => c.name === "jev_settle" && c.args.expect === "change");
+  const wait = browser.calls.find((c) => c.name === "browser_settle" && c.args.expect === "change");
   assert(Number(wait?.args.timeoutMs) <= 2000, `bounded by what is left: ${JSON.stringify(wait?.args)}`);
 });
 
@@ -2041,7 +2041,7 @@ await check("each leg's questions are answered on the page it ended on, with evi
   eq(out.subgoals?.[0]?.answers?.orders_listed?.evidence, "page body text", "quoted from the page");
   const asked = client.seen.find((x) => x.questions["orders_listed"]);
   assert(asked?.state["page_text"] === "[1] page body text", `numbered passages: ${String(asked?.state["page_text"])}`);
-  const snap = browser.calls.find((c) => c.name === "jev_snapshot" && c.args.full_text === true);
+  const snap = browser.calls.find((c) => c.name === "browser_snapshot" && c.args.full_text === true);
   assert(snap, "the questions read the whole page, not only what is in view");
 });
 
@@ -2076,7 +2076,7 @@ await check("questions alone answer about the page as it is, in one request", as
   eq(client.seen.length, 1, "no step decisions");
   eq(out.answers?.shown?.yes, 0.9, "answered");
   eq(out.answers_note, undefined, "no note on a run that did not stop");
-  assert(!browser.calls.some((c) => c.name === "jev_act"), "nothing touched");
+  assert(!browser.calls.some((c) => c.name === "browser_act"), "nothing touched");
 });
 
 await check("a call with nothing to do is refused", async () => {

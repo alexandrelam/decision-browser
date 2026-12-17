@@ -319,7 +319,7 @@ export function parseTabContext(text: string, tabId: number): { url: string; tit
 }
 
 /** A snapshot row in the shape parseLine produces, plus where it sits on screen. */
-/** A row as jev_snapshot sends it: the page's own values, loosely typed. */
+/** A row as browser_snapshot sends it: the page's own values, loosely typed. */
 interface SnapshotRow {
   ref: string;
   role?: string;
@@ -380,23 +380,23 @@ function snapshotRow(r: SnapshotRow): Row {
   };
 }
 
-// Whether a given callTool's extension has jev_snapshot. Per callTool rather
+// Whether a given callTool's extension has browser_snapshot. Per callTool rather
 // than global, so one old extension (or a test's fake) doesn't decide for all.
 const snapshotSupport = new WeakMap<CallTool, boolean>();
 
 /**
- * Does this callTool's extension have the hidden Jev tools (jev_snapshot,
- * jev_settle, jev_act)? They ship together, so the first observation answers
+ * Does this callTool's extension have the hidden Jev tools (browser_snapshot,
+ * browser_settle, browser_act)? They ship together, so the first observation answers
  * for all three. False until that observation has happened.
  */
-export function hasJevTools(callTool: CallTool): boolean {
+export function hasBrowserTools(callTool: CallTool): boolean {
   return snapshotSupport.get(callTool) === true;
 }
 
 /**
  * One full observation of a tab.
  *
- * Normally one jev_snapshot call. An extension that predates it gets the old
+ * Normally one browser_snapshot call. An extension that predates it gets the old
  * three-call observation instead, so an unreloaded extension still works.
  */
 export interface ObserveOptions {
@@ -411,7 +411,7 @@ export interface ObserveOptions {
   depth?: number;
   /**
    * Also map the whole page into regions (content.ts buildPageMap), for
-   * explore.ts. Only an extension with jev_snapshot has it.
+   * explore.ts. Only an extension with browser_snapshot has it.
    */
   map?: boolean;
 }
@@ -423,7 +423,7 @@ export async function observe(
 ): Promise<ObservationResult> {
   const { excerptChars = 300 } = opts;
   if (snapshotSupport.get(callTool) !== false) {
-    const res = await callTool("jev_snapshot", {
+    const res = await callTool("browser_snapshot", {
       tabId,
       depth: opts.depth ?? 30,
       ...(opts.fullText ? { full_text: true, text_chars: excerptChars } : {}),
@@ -461,7 +461,7 @@ export async function observe(
 }
 
 /**
- * The observation before jev_snapshot existed: three tool calls.
+ * The observation before browser_snapshot existed: three tool calls.
  *
  * The three calls are independent and the runtime multiplexes on a request id
  * (host/tool-runtime.ts L176), so they go out together rather than serially.

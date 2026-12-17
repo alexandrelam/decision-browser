@@ -2,7 +2,7 @@ import {createServer} from "node:http";
 import {spawn} from "node:child_process";
 import assert from "node:assert/strict";
 import {browser,transport} from "../browser.ts";
-const session = "jev-smoke-"+process.pid;
+const session = "db-smoke-"+process.pid;
 const server = createServer((req,res)=>{
   res.setHeader("Content-Type","text/html");
   res.end('<title>Reading room</title>'+ (req.url === "/library" ?
@@ -15,31 +15,34 @@ const url = "http://127.0.0.1:"+(server.address() as any).port+"/";
 const batch = transport(session);
 const call = browser(batch);
 try {
-  if(process.argv.includes("--live")){
+  const local = process.argv.includes("--local");
+  if(local || process.argv.includes("--live")){
     const child = spawn(process.execPath,["--experimental-strip-types","src/cli.ts","--session",session,
+      ...(local ? ["--adapter","examples/fixture.mjs","--model","fixture"] : []),
       "--plan","examples/plan.json","--url",url],{stdio:["ignore","pipe","inherit"],
-      env:{...process.env,JEV_ALLOWED_DOMAINS:"127.0.0.1",JEV_BUDGET_USD:"0.02"}});
+      env:{...process.env,...(local ? {OPENROUTER_API_KEY:"",JEV_OPENROUTER_API_KEY:"",DECISION_BASE_URL:""} : {}),DECISION_ALLOWED_DOMAINS:"127.0.0.1",DECISION_BUDGET_USD:"0.02"}});
     let output="";
     child.stdout.on("data",chunk=>output+=chunk);
     const code = await new Promise(r=>child.on("exit",r));
     console.log(output);
     assert.equal(code,0);
+    if(local) assert.equal(JSON.parse(output).usage.resolved_model,"fixture");
     assert.equal(JSON.parse(output).final_url,url+"book");
   } else {
     assert.equal(await call("navigate",{url}),"ok");
     for(const [role,name,operation,value] of [
       ["textbox","Search","TYPE_TEXT","two words & café"],["combobox","Language","SELECT","en"],
       ["link","Open library","CLICK",""],["link","North Wind","CLICK",""]]){
-      const snap=JSON.parse(String(await call("jev_snapshot",{})));
+      const snap=JSON.parse(String(await call("browser_snapshot",{})));
       const row=snap.rows.find((r:any)=>r.name===name);
       assert.ok(row,JSON.stringify(snap));
-      assert.equal(await call("jev_act",{operation,ref:row.ref,expect:{role,name},value}),"ok");
+      assert.equal(await call("browser_act",{operation,ref:row.ref,expect:{role,name},value}),"ok");
       if(operation!=="CLICK"){
         const [check]=await batch([["eval",operation==="SELECT"?"document.querySelector('select').value":"document.querySelector('input').value"]]);
         assert.equal(check.result,value);
       }
     }
-    assert.equal(JSON.parse(String(await call("jev_snapshot",{}))).url,url+"book");
+    assert.equal(JSON.parse(String(await call("browser_snapshot",{}))).url,url+"book");
     console.log("Browser smoke passed");
   }
 } finally {

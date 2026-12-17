@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
 import { findNativeBinary, nativeTarget } from "agent-browser/scripts/native.js";
-import type { CallTool } from "./jev/types.ts";
+import type { CallTool } from "./core/types.ts";
 
 type Batch = (commands: string[][]) => Promise<any[]>;
 
@@ -14,6 +14,7 @@ export function transport(session: string): Batch {
   if (!binary) throw Error("Install agent-browser with optional dependencies");
   const env = {...process.env};
   delete env.OPENROUTER_API_KEY;
+  delete env.DECISION_API_KEY;
   delete env.JEV_OPENROUTER_API_KEY;
   return commands => new Promise((resolve, reject) => {
     const child = execFile(binary, ["--session", session, "batch", "--json", "--omit-command", "--bail"],
@@ -76,13 +77,13 @@ export function browser(batch: Batch): CallTool {
     try {
       if (name === "navigate") {
         await batch([["open",String(args.url)]]);
-      } else if (name === "jev_snapshot") {
+      } else if (name === "browser_snapshot") {
         last = await snapshot(Number(args.text_chars) || 4000);
         return JSON.stringify(last);
-      } else if (name === "jev_settle") {
+      } else if (name === "browser_settle") {
         const ms = Number(args.timeoutMs) || 500;
         await sleep(args.expect === "wait" ? ms : Math.min(ms, args.expect === "change" ? 1000 : 200));
-      } else if (name === "jev_act") {
+      } else if (name === "browser_act") {
         const op = args.operation;
         if (op === "SCROLL_DOWN" || op === "SCROLL_UP") {
           await batch([["scroll",op === "SCROLL_DOWN" ? "down" : "up","600"]]);

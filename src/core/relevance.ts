@@ -148,7 +148,7 @@ function withoutSiteTerms(terms: Set<string>, pageUrl: string | undefined): Set<
 /**
  * Narrow `rows` to at most `limit`, without asking Jev anything.
  *
- * When rows say whether they are on screen (a jev_snapshot observation), the
+ * When rows say whether they are on screen (a browser_snapshot observation), the
  * action space is what the user can see plus whatever the goal names:
  *   1. rows matching the goal's own words, anywhere on the page (off-screen
  *      ones capped at OFFSCREEN_MATCH_CAP, strongest first)

@@ -12,7 +12,7 @@
 // chosen passage as it stands on the page: a selection, not a paraphrase.
 
 import { MAX_CHOICES } from "./config.ts";
-import type { Answer, ClaudeQuestion, JevQuestions } from "./types.ts";
+import type { Answer, ClaudeQuestion, DecisionQuestions } from "./types.ts";
 import { textOf } from "../text.ts";
 
 export const EVIDENCE_SUFFIX = "__evidence";
@@ -92,11 +92,11 @@ export function numberedText(passages: readonly string[]): string {
 export function evidenceQuestions(
   questions: readonly Pick<ClaudeQuestion, "key" | "question">[],
   count: number,
-): JevQuestions {
+): DecisionQuestions {
   const criteria: Record<string, string> = {};
   for (let i = 1; i <= count; i++) criteria[`p${i}`] = `Passage [${i}]`;
   criteria[NONE] = "No passage bears on it";
-  const out: JevQuestions = {};
+  const out: DecisionQuestions = {};
   for (const q of questions) {
     out[q.key + EVIDENCE_SUFFIX] = {
       type: "choice",

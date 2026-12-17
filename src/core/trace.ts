@@ -30,7 +30,7 @@ export interface TraceResult {
 export interface TraceUsage {
   requests?: number;
   cost_usd?: number;
-  jev_ms?: number;
+  decision_ms?: number;
   browser_ms?: number;
   settle_ms?: number;
   wall_ms?: number;
@@ -93,7 +93,7 @@ function appendSummary(dir: string, trace: TraceData): void {
     rows_cut_total: trace.steps.reduce((a, s) => a + (s.rows_cut ?? 0), 0),
     requests: trace.usage?.requests ?? null,
     cost_usd: trace.usage?.cost_usd ?? null,
-    jev_ms: trace.usage?.jev_ms ?? null,
+    decision_ms: trace.usage?.decision_ms ?? null,
     browser_ms: trace.usage?.browser_ms ?? null,
     settle_ms: trace.usage?.settle_ms ?? null,
     wall_ms: trace.usage?.wall_ms ?? null,
@@ -128,7 +128,7 @@ export function createTrace(dir: string, meta: Record<string, unknown>): Trace {
         fs.writeFileSync(path.join(dir, `${runId}.json`), JSON.stringify(trace, null, 2));
         appendSummary(dir, trace);
       } catch (err) {
-        process.stderr.write(`[jev] could not write trace: ${errorMessage(err)}\n`);
+        process.stderr.write(`[decision-browser] could not write trace: ${errorMessage(err)}\n`);
       }
       return trace;
     },

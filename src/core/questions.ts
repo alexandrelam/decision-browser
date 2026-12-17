@@ -6,13 +6,13 @@
 // Decisions API's shape, refuse a malformed list before any browsing, and
 // compact an answer for Claude to read.
 
-import type { Answer, ClaudeQuestion, CompactAnswer, JevQuestions } from "./types.ts";
+import type { Answer, ClaudeQuestion, CompactAnswer, DecisionQuestions } from "./types.ts";
 
 const RESERVED_KEYS = new Set(["model", "usage", "id"]);
 
 /** Claude's question spec, as the Decisions API wants it. */
-export function buildQuestions(questions: readonly ClaudeQuestion[]): JevQuestions {
-  const out: JevQuestions = {};
+export function buildQuestions(questions: readonly ClaudeQuestion[]): DecisionQuestions {
+  const out: DecisionQuestions = {};
   for (const q of questions) {
     const instructions = q.question;
     if (q.type === "yes_no") {

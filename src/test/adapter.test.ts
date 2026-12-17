@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {browser,transport} from "../browser.ts";
-import {planSchema} from "../jev/tools.ts";
+import {planSchema} from "../core/tools.ts";
 
 function fixture() {
   const page = {name:"Search",url:"https://example.org/"};
@@ -11,9 +11,9 @@ function fixture() {
     return [{snapshot:'- textbox "field" [ref=e3]',refs:{e3:{role:"textbox",name:page.name}}},
       {result:{url:page.url,selects:[],text:"Welcome"}}];
   });
-  const act = (operation:string,value?:string)=>call("jev_act",
+  const act = (operation:string,value?:string)=>call("browser_act",
     {operation,value,ref:"e3",expect:{role:"textbox",name:"Search"}});
-  return {page,actions,act,observe:()=>call("jev_snapshot",{})};
+  return {page,actions,act,observe:()=>call("browser_snapshot",{})};
 }
 
 test("typing and Enter use two ordered commands with a literal value",async()=>{
@@ -48,4 +48,34 @@ test("invalid session names fail before launching",()=>assert.throws(()=>transpo
 test("validate subgoals and reject accidental sensitive overrides",()=>{
   assert.equal(planSchema.safeParse({tabId:1,subgoals:[{goal:"Go"}]}).success,false);
   assert.equal(planSchema.safeParse({tabId:1,goal:"Go",allow_sensitive:"false"}).success,false);
+});
+
+import {provider} from "../provider.ts";
+test("legacy credentials still select the OpenRouter default",async()=>{
+  const {cfg}=await provider({}, {JEV_OPENROUTER_API_KEY:"test"});
+  assert.equal(cfg.model,"~typesafe/jev-latest");
+  assert.equal(cfg.baseUrl,"https://openrouter.ai/api/alpha");
+  assert.equal(cfg.apiKey,"test");
+});
+test("custom API gets the selected model and no OpenRouter credential",async t=>{
+  const fetchMock=t.mock.method(globalThis,"fetch",async (url:string,init:any)=>{
+    assert.equal(url,"https://example.org/v1/decisions");
+    assert.equal(init.headers.Authorization,undefined);
+    assert.equal(JSON.parse(init.body).model,"custom");
+    return Response.json({answers:{check:{noul:0.9}},usage:{cost:0.01}});
+  });
+  const {client}=await provider({model:"custom",endpoint:"https://example.org/v1/"},{OPENROUTER_API_KEY:"private"});
+  const result=await client.decide({}, {check:{type:"noul",instructions:"Check",criteria:{true:"yes",false:"no"}}});
+  assert.equal(fetchMock.mock.callCount(),1);
+  assert.equal(result.answers.check.noul,0.9);
+  assert.equal(client.totals.cost_usd,0.01);
+});
+test("reject ambiguous transports and insecure remote endpoints",async()=>{
+  await assert.rejects(provider({endpoint:"http://example.org",model:"model"},{}),/HTTPS/);
+  await assert.rejects(provider({endpoint:"https://example.org",adapter:"test"},{}),/either/);
+});
+test("custom providers must report sensitivity for proposed operations",async t=>{
+  t.mock.method(globalThis,"fetch",async()=>Response.json({answers:{operation:{choice:"CLICK",confidence:1}}}));
+  const {client}=await provider({model:"test",endpoint:"http://localhost:9000"},{});
+  await assert.rejects(client.decide({}, {sensitive:{type:"noul",criteria:{},instructions:"Risk?"}}),/sensitivity/);
 });

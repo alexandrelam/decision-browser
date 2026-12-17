@@ -15,9 +15,9 @@
 // of its questions in a single round trip. Output tokens are free; only input
 // is billed, and usage.cost gives the exact figure in USD.
 
-import type { Answer, Answers, ClientTotals, Decide, JevClient, JevConfig, JevQuestions, JevUsage } from "./types.ts";
+import type { Answer, Answers, ClientTotals, Decide, DecisionClient, DecisionConfig, DecisionQuestions, DecisionUsage } from "./types.ts";
 
-export class JevError extends Error {
+export class DecisionError extends Error {
   status: number | null;
   retryable: boolean;
 
@@ -26,18 +26,18 @@ export class JevError extends Error {
     { status = null, retryable = false }: { status?: number | null; retryable?: boolean } = {},
   ) {
     super(message);
-    this.name = "JevError";
+    this.name = "DecisionError";
     this.status = status;
     this.retryable = retryable;
   }
 }
 
-export class BudgetExceeded extends JevError {
+export class BudgetExceeded extends DecisionError {
   spent: number;
   budget: number;
 
   constructor(spent: number, budget: number) {
-    super(`Jev budget exhausted: spent $${spent.toFixed(4)} of $${budget.toFixed(4)}.`);
+    super(`Decision budget exhausted: spent $${spent.toFixed(4)} of $${budget.toFixed(4)}.`);
     this.name = "BudgetExceeded";
     this.spent = spent;
     this.budget = budget;
@@ -53,13 +53,13 @@ let warnedPrivacy = false;
 export function resetPrivacyWarning(): void {
   warnedPrivacy = false;
 }
-function warnPrivacyOnce(cfg: Pick<JevConfig, "provider">): void {
+function warnPrivacyOnce(cfg: Pick<DecisionConfig, "provider">): void {
   if (warnedPrivacy) return;
   warnedPrivacy = true;
   process.stderr.write(
-    `[jev] Page content (URL, title, element labels, text excerpt) is being sent to ` +
-      `${cfg.provider} for each decision. Restrict this with JEV_ALLOWED_DOMAINS / ` +
-      `JEV_BLOCKED_DOMAINS.\n`,
+    `[decision-browser] Page content (URL, title, element labels, text excerpt) is being sent to ` +
+      `${cfg.provider} for each decision. Restrict this with DECISION_ALLOWED_DOMAINS / ` +
+      `DECISION_BLOCKED_DOMAINS.\n`,
   );
 }
 
@@ -118,7 +118,7 @@ interface RawAnswer {
 }
 
 /** A Decisions response: answers keyed by question, wrapped or bare. */
-interface DecisionsResponse {
+export interface DecisionsResponse {
   answers?: Record<string, unknown>;
   usage?: Record<string, unknown>;
   model?: string;
@@ -138,31 +138,33 @@ export type FetchLike = (
   init: { method: string; signal: AbortSignal | null; headers: Record<string, string>; body: string },
 ) => Promise<{ ok: boolean; status: number; json(): Promise<unknown>; text(): Promise<string> }>;
 
-export type ClientConfig = Pick<JevConfig, "provider" | "apiKey" | "baseUrl" | "model" | "budgetUsd">;
+export type DecisionRequest = { model: string; state: unknown; questions: DecisionQuestions };
+export type Adapter = (request: DecisionRequest, options: {signal?: AbortSignal | undefined}) => Promise<DecisionsResponse>;
+
+export type ClientConfig = Pick<DecisionConfig, "provider" | "apiKey" | "baseUrl" | "model" | "budgetUsd">;
 
 export function createClient(
   cfg: ClientConfig,
-  { fetchImpl = globalThis.fetch }: { fetchImpl?: FetchLike } = {},
-): JevClient {
+  { fetchImpl = globalThis.fetch, adapter }: { fetchImpl?: FetchLike; adapter?: Adapter } = {},
+): DecisionClient {
   const state = { spentUsd: 0, requests: 0, inputTokens: 0, resolvedModel: null as string | null };
 
-  async function post(body: unknown, signal: AbortSignal | undefined): Promise<DecisionsResponse | null> {
+  async function post(body: DecisionRequest, signal: AbortSignal | undefined): Promise<DecisionsResponse | null> {
+    if (adapter) return adapter(body, { signal });
     const url = `${cfg.baseUrl.replace(/\/+$/, "")}/decisions`;
     const res = await fetchImpl(url, {
       method: "POST",
       signal: signal ?? null,
       headers: {
-        Authorization: `Bearer ${cfg.apiKey}`,
+        ...(cfg.apiKey ? {Authorization: `Bearer ${cfg.apiKey}`} : {}),
         "Content-Type": "application/json",
-        // Ranking metadata only; harmless and helps OpenRouter attribute usage.
-        "HTTP-Referer": "https://github.com/alexandrelam/open-claude-in-chrome",
-        "X-Title": "open-claude-in-chrome (jev)",
+        "X-Title": "decision-browser",
       },
       body: JSON.stringify(body),
     });
     if (!res.ok) {
       const text = await res.text().catch(() => "");
-      throw new JevError(`Jev provider returned ${res.status}: ${text.slice(0, 400)}`, {
+      throw new DecisionError(`Decision provider returned ${res.status}: ${text.slice(0, 400)}`, {
         status: res.status,
         retryable: RETRY_STATUSES.has(res.status),
       });
@@ -177,7 +179,7 @@ export function createClient(
    * @param {Record<string, {type, instructions, criteria}>} questions
    * @returns {{answers, usage, model, ms, raw}}
    */
-  const decide: Decide = async (stateArg: unknown, questions: JevQuestions, { signal } = {}) => {
+  const decide: Decide = async (stateArg: unknown, questions: DecisionQuestions, { signal } = {}) => {
     warnPrivacyOnce(cfg);
     if (cfg.budgetUsd > 0 && state.spentUsd >= cfg.budgetUsd) {
       throw new BudgetExceeded(state.spentUsd, cfg.budgetUsd);
@@ -192,7 +194,7 @@ export function createClient(
     } catch (err) {
       // One retry, jittered. A 4xx that isn't rate limiting is a request we
       // built wrong — retrying it just spends the budget twice.
-      if (!(err instanceof JevError) || !err.retryable) throw err;
+      if (!(err instanceof DecisionError) || !err.retryable) throw err;
       await sleep(400 + Math.random() * 400);
       json = await post(body, signal);
     }
@@ -212,6 +214,14 @@ export function createClient(
       if (norm) answers[key] = norm;
     }
 
+    // Never interpret absent safety answers from a new provider as permission.
+    for (const prefix of ["", "next_"]) {
+      if (!questions[prefix+"sensitive"] || !answers[prefix+"operation"]) continue;
+      const risk = answers[prefix+"sensitive"]?.noul;
+      if (risk === undefined || !Number.isFinite(risk) || risk < 0 || risk > 1)
+        throw new DecisionError("Missing or invalid sensitivity probability");
+    }
+
     const usage = json?.usage || {};
     const cost = typeof usage["cost"] === "number" ? usage["cost"] : 0;
     state.spentUsd += cost;
@@ -219,7 +229,7 @@ export function createClient(
     state.inputTokens += Number(usage["input_tokens"] ?? usage["prompt_tokens"] ?? 0) || 0;
     state.resolvedModel = json?.model || cfg.model;
 
-    const fullUsage: JevUsage = { ...usage, cost };
+    const fullUsage: DecisionUsage = { ...usage, cost };
     return { answers, usage: fullUsage, model: state.resolvedModel, ms, raw: json };
   };
 

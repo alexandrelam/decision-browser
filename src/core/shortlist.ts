@@ -10,7 +10,7 @@
 // reimplemented rather than copied (its licence is not ours to assume).
 
 import { prefilter } from "./relevance.ts";
-import type { Decide, JevQuestions, Row } from "./types.ts";
+import type { Decide, DecisionQuestions, Row } from "./types.ts";
 
 export const JEV_CONTEXT_TOKENS = 32_000;
 
@@ -152,7 +152,7 @@ export async function shortlistRows(
       elements: sec.map((r, j) => renderRow(r, `e${j + 1}`)),
     })),
   };
-  const questions: JevQuestions = {};
+  const questions: DecisionQuestions = {};
   sections.forEach((_, i) => {
     questions[`s${i + 1}`] = {
       type: "score",

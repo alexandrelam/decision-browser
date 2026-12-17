@@ -31,7 +31,7 @@ import { STATE_TOKEN_BUDGET, estimateTokens } from "./shortlist.ts";
 import { EVIDENCE_SUFFIX, evidenceQuestions, numberedText, splitPassages } from "./evidence.ts";
 import { MAX_CHOICES } from "./config.ts";
 import { pool } from "./pool.ts";
-import type { ClaudeQuestion, Decide, JevConfig, JevQuestions, PageRegion, Row } from "./types.ts";
+import type { ClaudeQuestion, Decide, DecisionConfig, DecisionQuestions, PageRegion, Row } from "./types.ts";
 
 /** One region of the page, linked into a tree. */
 export interface GNode {
@@ -98,7 +98,7 @@ function ownText(r: PageRegion): string {
 }
 
 /**
- * Link jev_snapshot's flat region list into a tree and give each control its
+ * Link browser_snapshot's flat region list into a tree and give each control its
  * region. Wrappers are folded into their only part, and a region with both
  * text and parts gets its text as a part of its own, so every region is
  * either read whole or opened into parts that cover all of it.
@@ -315,7 +315,7 @@ async function scoreNodes(
 
   const scores = new Map<GNode, number>();
   await pool(batches, CONCURRENCY, async (batch) => {
-    const questions: JevQuestions = {};
+    const questions: DecisionQuestions = {};
     batch.forEach((n, i) => {
       questions[`s${i + 1}`] = {
         type: "score",
@@ -593,7 +593,7 @@ export function coverageOf(graph: Graph, exp: Exploration | null, reading: Readi
 
 /** The exploration settings from the config, with the defaults filled in. */
 export function exploreSettings(
-  cfg: Partial<Pick<JevConfig, "exploreBeam" | "exploreMaxRounds" | "exploreLeafChars">>,
+  cfg: Partial<Pick<DecisionConfig, "exploreBeam" | "exploreMaxRounds" | "exploreLeafChars">>,
 ): {
   beam: number;
   maxRounds: number;

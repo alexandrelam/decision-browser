@@ -54,13 +54,13 @@ export interface Row {
   /** A field that shows a value but does not take typing. */
   readonly?: boolean;
   options: RowOption[] | null;
-  /** Whether the element is on screen. Only a jev_snapshot observation knows. */
+  /** Whether the element is on screen. Only a browser_snapshot observation knows. */
   inView?: boolean | undefined;
   /** The page-map region it sits in, when the observation asked for a map. */
   region?: string | undefined;
 }
 
-/** One region of the page map, as jev_snapshot sends it (content.ts buildPageMap). */
+/** One region of the page map, as browser_snapshot sends it (content.ts buildPageMap). */
 export interface PageRegion {
   id: string;
   parent: string | null;
@@ -74,7 +74,7 @@ export interface PageRegion {
   inView?: boolean | undefined;
 }
 
-/** Scroll position of the page, from jev_snapshot. */
+/** Scroll position of the page, from browser_snapshot. */
 export interface ScrollState {
   y: number;
   height: number;
@@ -100,13 +100,13 @@ export interface Observation {
 export type ObservationResult = Observation | { error: string };
 
 /** A question in the Decisions API's shape. */
-export interface JevQuestion {
+export interface DecisionQuestion {
   type: "noul" | "choice" | "score";
   instructions: string;
   criteria: Record<string, string> | string[];
 }
 
-export type JevQuestions = Record<string, JevQuestion>;
+export type DecisionQuestions = Record<string, DecisionQuestion>;
 
 /**
  * An answer, normalized so every type carries a comparable `confidence`.
@@ -126,7 +126,7 @@ export interface Answer {
 export type Answers = Record<string, Answer>;
 
 /** Usage as the provider reports it, with `cost` always a number. */
-export interface JevUsage {
+export interface DecisionUsage {
   cost: number;
   input_tokens?: number;
   prompt_tokens?: number;
@@ -135,7 +135,7 @@ export interface JevUsage {
 
 export interface DecideResult {
   answers: Answers;
-  usage: JevUsage;
+  usage: DecisionUsage;
   model: string | null;
   ms: number;
   raw?: unknown;
@@ -152,17 +152,17 @@ export interface ClientTotals {
 /** Asks Jev one set of questions about one state. */
 export type Decide = (
   state: unknown,
-  questions: JevQuestions,
+  questions: DecisionQuestions,
   opts?: { signal?: AbortSignal },
 ) => Promise<DecideResult>;
 
-export interface JevClient {
+export interface DecisionClient {
   decide: Decide;
   readonly totals: ClientTotals;
 }
 
 /** The resolved Jev configuration (see config.ts). */
-export interface JevConfig {
+export interface DecisionConfig {
   provider: string;
   apiKey: string;
   baseUrl: string;

@@ -8,7 +8,7 @@
 
 import {
   observe,
-  hasJevTools,
+  hasBrowserTools,
   observationSignature,
   type ObserveOptions,
   isToolError,
@@ -58,9 +58,9 @@ import type {
   CompactAnswer,
   Decide,
   ExploreMode,
-  JevClient,
-  JevConfig,
-  JevQuestions,
+  DecisionClient,
+  DecisionConfig,
+  DecisionQuestions,
   Observation,
   PlannedCall,
   Row,
@@ -143,7 +143,7 @@ export type Verdict =
 /** One Jev request for one step, and how to map its answer back to rows. */
 export interface StepRequest {
   state: Record<string, unknown>;
-  questions: JevQuestions;
+  questions: DecisionQuestions;
   idMap: Map<string, Row>;
 }
 
@@ -154,7 +154,7 @@ interface RunContext {
   decisionNo: number;
   actionNo: number;
   browserMs: number;
-  jevMs: number;
+  decisionMs: number;
   settleMs: number;
   /** When a page too big for one request is explored region by region. */
   explore: ExploreMode;
@@ -260,7 +260,7 @@ export interface DecideOnceResult {
   truncated?: boolean;
   url?: string;
   title?: string;
-  jev_ms?: number;
+  decision_ms?: number;
   /** The proposal came from a second look over the regions the goal is about. */
   explored?: boolean;
   usage?: unknown;
@@ -361,7 +361,7 @@ export function hostOf(url: string | null | undefined): string {
 
 export function domainAllowed(
   url: string | null | undefined,
-  cfg: Pick<JevConfig, "allowedDomains" | "blockedDomains">,
+  cfg: Pick<DecisionConfig, "allowedDomains" | "blockedDomains">,
 ): boolean {
   const host = hostOf(url);
   if (!host) return true;
@@ -482,14 +482,14 @@ function goalQuestions(
   { successCriteria, values }: { successCriteria: string | undefined; values?: Record<string, string> | undefined },
   prefix: string,
   preamble: string,
-): JevQuestions {
+): DecisionQuestions {
   const ops = availableOperations([...idMap.values()], scroll);
   const valueKeys = Object.keys(values || {});
 
   const operationCriteria: Record<string, string> = {};
   for (const op of ops) operationCriteria[op] = OPERATIONS[op].description;
 
-  const questions: JevQuestions = {
+  const questions: DecisionQuestions = {
     [`${prefix}operation`]: {
       type: "choice",
       instructions: `${preamble}What single operation should the browser agent take next to advance the goal? Choose DONE only if the success criteria are already visibly met on this page.`,
@@ -575,7 +575,7 @@ export function answersFor(answers: Answers, prefix: string): Answers {
 export function validate(
   answers: Answers,
   idMap: Map<string, Row>,
-  cfg: Pick<JevConfig, "minConfidence" | "sensitiveThreshold">,
+  cfg: Pick<DecisionConfig, "minConfidence" | "sensitiveThreshold">,
   {
     allowSensitive,
     values,
@@ -584,7 +584,7 @@ export function validate(
 ): Verdict {
   const opAns = answers["operation"];
   if (!opAns?.choice || !isOperation(opAns.choice)) {
-    return { ok: false, status: "needs_help", reason: `Jev returned an unknown operation: ${opAns?.choice}` };
+    return { ok: false, status: "needs_help", reason: `The model returned an unknown operation: ${opAns?.choice}` };
   }
   let operation: Operation = opAns.choice;
   let spec = OPERATIONS[operation];
@@ -595,7 +595,7 @@ export function validate(
       ok: false,
       status: "blocked",
       operation,
-      reason: "Jev reports no offered operation can advance the goal from this page.",
+      reason: "The model reports no offered operation can advance the goal from this page.",
     };
   }
 
@@ -627,7 +627,7 @@ export function validate(
         ok: false,
         status: "needs_help",
         operation,
-        reason: `Jev chose target "${targetAns?.choice}", which is not in this observation.`,
+        reason: `The model chose target "${targetAns?.choice}", which is not in this observation.`,
       };
     }
     // Still checked: a head is shared by operations with different rules
@@ -727,7 +727,7 @@ export function validate(
         operation,
         row,
         confidence,
-        reason: `The value for "${key}" does not look like it belongs in ${rowLabel(row)}, and Jev was only ${confidence.toFixed(2)} sure (${MISMATCH_CONFIDENCE} needed when the names do not match). The field "${key}" may not be on this page.`,
+        reason: `The value for "${key}" does not look like it belongs in ${rowLabel(row)}, and The model was only ${confidence.toFixed(2)} sure (${MISMATCH_CONFIDENCE} needed when the names do not match). The field "${key}" may not be on this page.`,
       };
     }
     value = provided;
@@ -739,7 +739,7 @@ export function validate(
 async function observeOrFail(
   callTool: CallTool,
   tabId: number,
-  cfg: Pick<JevConfig, "allowedDomains" | "blockedDomains">,
+  cfg: Pick<DecisionConfig, "allowedDomains" | "blockedDomains">,
   opts: ObserveOptions = {},
 ): Promise<ObserveOutcome> {
   const obs = await observe(callTool, tabId, opts);
@@ -782,8 +782,8 @@ function topTargets(
 /** One observation + one decision, with no action. Backs the jev_decide tool. */
 export async function decideOnce(
   callTool: CallTool,
-  client: JevClient,
-  cfg: JevConfig,
+  client: DecisionClient,
+  cfg: DecisionConfig,
   args: DecideArgs & { fill_defaults?: boolean | undefined },
 ): Promise<DecideOnceResult> {
   const { tabId, goal, success_criteria: successCriteria, values, allow_sensitive } = args;
@@ -810,7 +810,7 @@ export async function decideOnce(
   if (
     !verdict.ok &&
     (verdict.status === "blocked" || (verdict.confidence ?? 1) < cfg.minConfidence) &&
-    hasJevTools(callTool)
+    hasBrowserTools(callTool)
   ) {
     const ctx: RunContext = {
       obs,
@@ -818,7 +818,7 @@ export async function decideOnce(
       decisionNo: 0,
       actionNo: 0,
       browserMs: 0,
-      jevMs: 0,
+      decisionMs: 0,
       settleMs: 0,
       explore: "auto",
     };
@@ -827,7 +827,7 @@ export async function decideOnce(
       allowSensitive: Boolean(allow_sensitive),
       history: [],
     });
-    ms += ctx.jevMs;
+    ms += ctx.decisionMs;
     if (deeper && (deeper.verdict.ok || (deeper.verdict.confidence ?? 0) > (verdict.confidence ?? 0))) {
       ({ obs, short, answers, verdict } = deeper);
       idMap = deeper.request.idMap;
@@ -857,7 +857,7 @@ export async function decideOnce(
     truncated: obs.truncated,
     url: obs.url,
     title: obs.title,
-    jev_ms: ms,
+    decision_ms: ms,
     ...(explored ? { explored: true } : {}),
     usage: firstRes.usage,
   };
@@ -957,8 +957,8 @@ export function diagnoseStop(
  */
 async function runSubgoal(
   callTool: CallTool,
-  client: JevClient,
-  cfg: JevConfig,
+  client: DecisionClient,
+  cfg: DecisionConfig,
   sub: Subgoal,
   opts: {
     tabId: number;
@@ -1060,7 +1060,7 @@ async function runSubgoal(
     let short,
       request,
       answers,
-      jevMs = 0,
+      decisionMs = 0,
       verdict,
       inputTokens = 0;
     const carried = carry && carry.obs === obs ? carry : null;
@@ -1092,12 +1092,12 @@ async function runSubgoal(
         );
         const res = await client.decide(request.state, request.questions);
         answers = res.answers;
-        jevMs = res.ms;
+        decisionMs = res.ms;
         inputTokens = tokensOf(res.usage);
-        ctx.jevMs += jevMs;
+        ctx.decisionMs += decisionMs;
       } catch (err) {
         if (err instanceof BudgetExceeded) return stop("limit_reached", err.message, { fatal: true });
-        return stop("needs_help", `Jev request failed: ${errorMessage(err)}`);
+        return stop("needs_help", `Decision request failed: ${errorMessage(err)}`);
       }
       verdict = validate(answers, request.idMap, cfg, { allowSensitive, values, fillDefaults });
     }
@@ -1112,7 +1112,7 @@ async function runSubgoal(
       (verdict.status === "blocked" || (verdict.confidence ?? 1) < cfg.minConfidence) &&
       (answers.satisfied?.noul ?? 0) <= 0.5 &&
       ctx.explore !== "never" &&
-      hasJevTools(callTool) &&
+      hasBrowserTools(callTool) &&
       !explored.has(observationSignature(obs))
     ) {
       explored.add(observationSignature(obs));
@@ -1155,7 +1155,7 @@ async function runSubgoal(
       verdict: { ok: verdict.ok, status: verdict.status ?? null, reason: verdict.reason ?? null },
       operation: verdict.operation,
       target_ref: verdict.row?.ref ?? null,
-      jev_ms: jevMs,
+      decision_ms: decisionMs,
       input_tokens: inputTokens,
       ...(exploreTrace ? { explore: exploreTrace } : {}),
     });
@@ -1188,7 +1188,7 @@ async function runSubgoal(
       if (unchangedStreak >= 2) {
         return stop(
           "needs_help",
-          `Jev reported DONE but the success criteria are not met (p=${satisfied.toFixed(2)}).`,
+          `The model reported DONE but the success criteria are not met (p=${satisfied.toFixed(2)}).`,
         );
       }
       continue;
@@ -1232,7 +1232,7 @@ async function runSubgoal(
     let acted = await runCalls(
       callTool,
       planToolCalls(verdict.operation, verdict.row, verdict.value, tabId, {
-        jevTools: hasJevTools(callTool),
+        browserTools: hasBrowserTools(callTool),
         waitMs,
       }),
     );
@@ -1250,7 +1250,7 @@ async function runSubgoal(
       if (again) {
         acted = await runCalls(
           callTool,
-          planToolCalls(verdict.operation, again, verdict.value, tabId, { jevTools: hasJevTools(callTool), waitMs }),
+          planToolCalls(verdict.operation, again, verdict.value, tabId, { browserTools: hasBrowserTools(callTool), waitMs }),
         );
       }
     }
@@ -1353,8 +1353,8 @@ async function runSubgoal(
       0,
     );
     let outcome = await observeNow();
-    const jevTools = hasJevTools(callTool);
-    const rechecks = !jevTools ? 4 : expectsNavigation ? 1 : 2;
+    const browserTools = hasBrowserTools(callTool);
+    const rechecks = !browserTools ? 4 : expectsNavigation ? 1 : 2;
     for (let check = 0; check < rechecks && !outcome.failure && !settled(outcome.obs); check++) {
       await settle(callTool, tabId, ctx, { expect: "wait", timeoutMs: 250 }, 300);
       outcome = await observeNow();
@@ -1416,8 +1416,8 @@ async function runSubgoal(
  */
 async function decideExplored(
   callTool: CallTool,
-  client: JevClient,
-  cfg: JevConfig,
+  client: DecisionClient,
+  cfg: DecisionConfig,
   ctx: RunContext,
   tabId: number,
   sub: Subgoal,
@@ -1445,7 +1445,7 @@ async function decideExplored(
       inputTokens += tokensOf(res.usage);
       return res;
     } finally {
-      ctx.jevMs += Date.now() - t0;
+      ctx.decisionMs += Date.now() - t0;
     }
   };
   const graph = buildGraph(obs.regions ?? [], obs.allRows, { title: obs.title, truncated: Boolean(obs.mapTruncated) });
@@ -1506,7 +1506,7 @@ function carryFor(
   short: Shortlist,
   obs: Observation,
   next: Subgoal,
-  cfg: JevConfig,
+  cfg: DecisionConfig,
   allowSensitive: boolean,
 ): Carry | null {
   const answers = answersFor(allAnswers, "next_");
@@ -1545,7 +1545,7 @@ export function handbackRows(
 }
 
 // How much page text questions are asked of when the extension cannot map the
-// page (one that predates jev_snapshot's `map`). With a map, the whole page is
+// page (one that predates browser_snapshot's `map`). With a map, the whole page is
 // read when it fits exploreLeafChars and explored region by region when it
 // does not (explore.ts), so a fact below the first few thousand characters,
 // or in the twentieth card of a listing, is no longer out of reach.
@@ -1569,8 +1569,8 @@ function meanConfidence(got: Answers, questions: readonly ClaudeQuestion[]): num
  */
 async function answerOnPage(
   callTool: CallTool,
-  client: JevClient,
-  cfg: JevConfig,
+  client: DecisionClient,
+  cfg: DecisionConfig,
   ctx: RunContext,
   trace: Trace,
   tabId: number,
@@ -1595,7 +1595,7 @@ async function answerOnPage(
     try {
       return await client.decide(state, qs);
     } finally {
-      ctx.jevMs += Date.now() - t0;
+      ctx.decisionMs += Date.now() - t0;
     }
   };
   const intent = [finalCheck ? `Check whether: ${finalCheck}` : "", ...(questions ?? []).map((q) => q.question)]
@@ -1611,7 +1611,7 @@ async function answerOnPage(
   const rows = prefilter(obs.rows, { goal: intent, limit: cfg.maxRows, pageUrl: obs.url }).rows;
   const ask = async (text: string): Promise<{ got: Answers; passages: string[] }> => {
     const passages = questions ? splitPassages(text) : [];
-    const jevQuestions: JevQuestions = {};
+    const jevQuestions: DecisionQuestions = {};
     if (questions) {
       Object.assign(jevQuestions, buildQuestions(questions));
       if (passages.length) Object.assign(jevQuestions, evidenceQuestions(questions, passages.length));
@@ -1686,8 +1686,8 @@ async function answerOnPage(
 /** The full loop over one or more subgoals. Backs the jev_navigate tool. */
 export async function navigate(
   callTool: CallTool,
-  client: JevClient,
-  cfg: JevConfig,
+  client: DecisionClient,
+  cfg: DecisionConfig,
   args: NavigateInput,
 ): Promise<NavigateResult> {
   const { tabId, values = {}, start_url: startUrl, allow_sensitive: allowSensitive = false } = args;
@@ -1742,7 +1742,7 @@ export async function navigate(
     decisionNo: 0,
     actionNo: 0,
     browserMs: 0,
-    jevMs: 0,
+    decisionMs: 0,
     settleMs: 0,
     explore: args.explore ?? "auto",
   };
@@ -1773,7 +1773,7 @@ export async function navigate(
     // waiting for the page, which neither of the other two counts.
     const usage: TraceUsage = {
       ...client.totals,
-      jev_ms: ctx.jevMs,
+      decision_ms: ctx.decisionMs,
       browser_ms: ctx.browserMs,
       settle_ms: ctx.settleMs,
       wall_ms: Date.now() - startedAt,
@@ -1822,10 +1822,10 @@ export async function navigate(
       reason = resultText(res);
       return finish();
     }
-    // Support for jev_settle is only learned from the first observation, so
+    // Support for browser_settle is only learned from the first observation, so
     // ask directly; an older extension refuses and there is nothing to wait on.
     const t = Date.now();
-    await callTool("jev_settle", { tabId, expect: "quiet" });
+    await callTool("browser_settle", { tabId, expect: "quiet" });
     ctx.settleMs += Date.now() - t;
   }
 
@@ -1967,7 +1967,7 @@ export async function navigate(
 }
 
 /**
- * Let the page react, through jev_settle when the extension has it, and
+ * Let the page react, through browser_settle when the extension has it, and
  * otherwise by sleeping `legacyMs` (0 means: nothing to do without it).
  * Counted as settle time either way.
  */
@@ -1978,9 +1978,9 @@ async function settle(
   args: { expect: string; timeoutMs?: number; fromUrl?: string; ref?: string | undefined },
   legacyMs: number,
 ): Promise<void> {
-  if (hasJevTools(callTool)) {
+  if (hasBrowserTools(callTool)) {
     const t = Date.now();
-    const res = await callTool("jev_settle", { tabId, ...args });
+    const res = await callTool("browser_settle", { tabId, ...args });
     ctx.settleMs += Date.now() - t;
     if (!isToolError(res)) return;
   }

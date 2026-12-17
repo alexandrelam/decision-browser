@@ -214,7 +214,7 @@ export function targetHead(operation: string | undefined): TargetHead | null {
 /**
  * Which operations this page can actually support right now.
  *
- * `scroll` ({y, height, viewport}, from jev_snapshot) offers a scroll only in a
+ * `scroll` ({y, height, viewport}, from browser_snapshot) offers a scroll only in a
  * direction the page can actually move. Without it both are offered, as before.
  */
 export function availableOperations(rows: Iterable<Row>, scroll: ScrollState | null | undefined = null): Operation[] {
@@ -269,7 +269,7 @@ export function looksSensitive(row: Row | null | undefined): boolean {
   return SENSITIVE_WORDS.some((w) => hay.includes(w));
 }
 
-const JEV_ACT_OPERATIONS = new Set([
+const BROWSER_OPERATIONS = new Set([
   "CLICK",
   "SELECT",
   "TYPE_TEXT",
@@ -288,11 +288,11 @@ export function planToolCalls(
   row: Row | null | undefined,
   value: string | undefined,
   tabId: number,
-  { jevTools = false, waitMs = 5000 }: { jevTools?: boolean; waitMs?: number } = {},
+  { browserTools = false, waitMs = 5000 }: { browserTools?: boolean; waitMs?: number } = {},
 ): PlannedCall[] {
-  // One jev_act call per operation when the extension has it: one round trip
+  // One browser_act call per operation when the extension has it: one round trip
   // instead of up to three, and the target is checked before it is touched.
-  if (jevTools && JEV_ACT_OPERATIONS.has(operation)) {
+  if (browserTools && BROWSER_OPERATIONS.has(operation)) {
     const call: ToolArgs = { tabId, operation };
     if (row) {
       call.ref = row.ref;
@@ -300,7 +300,7 @@ export function planToolCalls(
       call.formField = Boolean(row.type);
     }
     if (value !== undefined) call.value = value;
-    return [["jev_act", call]];
+    return [["browser_act", call]];
   }
   // Past this point every operation but the scrolls and WAIT acts on a target.
   const ref = row?.ref;
@@ -320,8 +320,8 @@ export function planToolCalls(
       ];
     case "TYPE_AND_SUBMIT":
       return [
-        ...planToolCalls("TYPE_TEXT", row, value, tabId, { jevTools }),
-        ...planToolCalls("PRESS_ENTER", row, value, tabId, { jevTools }),
+        ...planToolCalls("TYPE_TEXT", row, value, tabId, { browserTools }),
+        ...planToolCalls("PRESS_ENTER", row, value, tabId, { browserTools }),
       ];
     case "TYPE_TEXT": {
       // form_input sets the value directly and fires the events a framework
@@ -350,9 +350,9 @@ export function planToolCalls(
       // when something is still coming in (a report being built, search
       // results), and the quarter second it used to be was over before any of
       // that arrived. A page that is already moving returns in ~150 ms. An
-      // extension without jev_settle gets a flat second.
-      return jevTools
-        ? [["jev_settle", { tabId, expect: "change", timeoutMs: waitMs }]]
+      // extension without browser_settle gets a flat second.
+      return browserTools
+        ? [["browser_settle", { tabId, expect: "change", timeoutMs: waitMs }]]
         : [["computer", { action: "wait", duration: 1, tabId }]];
     default:
       return [];

@@ -1,5 +1,5 @@
 {
-  "name": "jev-runner",
+  "name": "decision-browser",
   "private": true,
   "version": "0.1.0",
   "type": "module",
@@ -9,8 +9,9 @@
   },
   "scripts": {
     "start": "node --experimental-strip-types src/cli.ts",
-    "test": "node --experimental-strip-types src/test/jev-navigator.test.ts && node --experimental-strip-types --test src/test/adapter.test.ts",
+    "test": "node --experimental-strip-types src/test/navigator.test.ts && node --experimental-strip-types --test src/test/adapter.test.ts",
     "smoke": "node --experimental-strip-types src/test/smoke.ts",
+    "demo": "node --experimental-strip-types src/test/smoke.ts --local",
     "live": "node --experimental-strip-types src/test/smoke.ts --live"
   },
   "dependencies": {
