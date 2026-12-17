@@ -1,14 +1,14 @@
 // Exploring a page too big for one request.
 //
-// Every Jev decision used to be one shot over a window of the page: a step saw
+// Every decision used to be one shot over a window of the page: a step saw
 // the controls on screen and 300 characters of text, a question saw the first
 // 6,000 characters of one content root. On a long article or a listing the
-// answer was often past the window, and Jev answered from what it had, with
+// answer was often past the window, and the model answered from what it had, with
 // confidence. On a results page whose cards are each an <article>, the "page"
 // it read was the first card.
 //
 // Here the page is a tree of regions (content.ts buildPageMap: landmarks,
-// named regions, heading sections, runs of repeated cards), and Jev works
+// named regions, heading sections, runs of repeated cards), and the model works
 // through it the way a person skims:
 //
 //   1. score  — every region at the current level is scored for relevance to
@@ -23,15 +23,15 @@
 //   5. widen  — when the final answer is still unsure, the next-best regions
 //               are added and it is asked once more.
 //
-// Jev still never writes. Each hop is a batch of score or choice questions, and
-// the "notes" carried from the map to the reduce are passages Jev selected,
+// The model still never writes. Each hop is a batch of score or choice questions, and
+// the "notes" carried from the map to the reduce are passages the model selected,
 // quoted verbatim from the page.
 
 import { STATE_TOKEN_BUDGET, estimateTokens } from "./shortlist.ts";
 import { EVIDENCE_SUFFIX, evidenceQuestions, numberedText, splitPassages } from "./evidence.ts";
 import { MAX_CHOICES } from "./config.ts";
 import { pool } from "./pool.ts";
-import type { ClaudeQuestion, Decide, DecisionConfig, DecisionQuestions, PageRegion, Row } from "./types.ts";
+import type { PageQuestion, Decide, DecisionConfig, DecisionQuestions, PageRegion, Row } from "./types.ts";
 
 /** One region of the page, linked into a tree. */
 export interface GNode {
@@ -191,7 +191,7 @@ export function buildGraph(
 }
 
 /**
- * A graph for text that has no page behind it (a jev_assess text item, or a
+ * A graph for text that has no page behind it (a standalone text item, or a
  * page read by selector): the text cut into parts of about `partChars`.
  */
 export function graphFromText(text: string, { title = "", partChars = FULL_CARD_CHARS } = {}): Graph {
@@ -238,7 +238,7 @@ export function subtreeRows(n: GNode): Row[] {
 }
 
 /**
- * How Jev sees a region it is asked to score: what it is and how big, then
+ * How the model sees a region it is asked to score: what it is and how big, then
  * all of its text when it is small, else how it starts and its outline (the
  * names of its parts). A preview alone hid a fact sitting mid-region.
  */
@@ -342,14 +342,14 @@ function opensUp(n: GNode, mode: ExploreOptions["mode"]): boolean {
 const FRONTIER_SIZE = 40;
 
 /**
- * Open the biggest regions of a frontier, without asking Jev, until it has
+ * Open the biggest regions of a frontier, without asking the model, until it has
  * about FRONTIER_SIZE regions or none is big enough to be worth opening.
  *
  * Pages nest their content under wrappers (Wikipedia: body, main, content,
  * the list of sections), and scoring one wrapper per round spent the whole
  * round budget before a single section was scored: the explorer then read
  * almost the entire article as notes. Opening wrappers is free; only the
- * choice between real parts needs Jev.
+ * choice between real parts needs the model.
  */
 export function unfold(nodes: readonly GNode[], mode: ExploreOptions["mode"], leafChars: number): GNode[] {
   let frontier = [...nodes];
@@ -428,7 +428,7 @@ export async function explore(decide: Decide, graph: Graph, opts: ExploreOptions
 
 /** Add the next-best regions to the focus, for a second look. Null when none are left. */
 export function widen(exp: Exploration, count = 4): Exploration | null {
-  // Only regions Jev thought might hold it: widening into the nav bar and the
+  // Only regions the model thought might hold it: widening into the nav bar and the
   // footer spends a request to read noise.
   const within = (n: GNode, f: GNode): boolean => {
     for (let x: GNode | null = n; x; x = x.parent) if (x === f) return true;
@@ -472,7 +472,7 @@ interface Passage {
 }
 
 /**
- * The text of the focus, as Jev will be asked about it: whole when it fits
+ * The text of the focus, as the model will be asked about it: whole when it fits
  * one request, else the passages each chunk says bear on the questions.
  */
 export async function readFocus(
@@ -484,7 +484,7 @@ export async function readFocus(
     context,
     leafChars = 24_000,
   }: {
-    questions?: readonly ClaudeQuestion[] | null | undefined;
+    questions?: readonly PageQuestion[] | null | undefined;
     intent: string;
     context?: string | undefined;
     leafChars?: number | undefined;
@@ -521,7 +521,7 @@ export async function readFocus(
   }
   if (cur.length) chunks.push(cur);
 
-  const asked: ReadonlyArray<Pick<ClaudeQuestion, "key" | "question">> = questions?.length
+  const asked: ReadonlyArray<Pick<PageQuestion, "key" | "question">> = questions?.length
     ? questions
     : [{ key: "task", question: intent }];
   const chosen = new Map<number, number>();
@@ -562,7 +562,7 @@ export async function readFocus(
   return { text: text || whole.slice(0, leafChars), mode: "notes", requests: chunks.length };
 }
 
-/** How much of the page an answer rests on, for Claude to weigh it. */
+/** How much of the page an answer rests on, for the caller to weigh it. */
 export interface Coverage {
   mode: "whole" | "focused" | "notes";
   regions_read: number;
@@ -614,14 +614,14 @@ export interface PageReading {
 }
 
 /**
- * Read a page for Claude's questions: whole when it fits one request (or when
+ * Read a page for the caller's questions: whole when it fits one request (or when
  * exploring is off), else explored and read as focus or notes.
  */
 export async function readForQuestions(
   decide: Decide,
   graph: Graph,
   opts: {
-    questions?: readonly ClaudeQuestion[] | null | undefined;
+    questions?: readonly PageQuestion[] | null | undefined;
     intent: string;
     context?: string | undefined;
     mode: "auto" | "always" | "never";

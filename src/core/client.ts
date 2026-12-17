@@ -1,4 +1,4 @@
-// The only place in this repo that talks to a Jev provider.
+// The only place in this repo that talks to a decision provider.
 //
 // Everything about the wire format lives behind decide(state, questions), so
 // when the /alpha/ Decisions endpoint changes shape — it is alpha, it will —
@@ -128,7 +128,7 @@ export interface DecisionsResponse {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
- * A budget-scoped Jev client. One per jev_navigate run, so `spentUsd` is the
+ * A budget-scoped decision client. One per navigate run, so `spentUsd` is the
  * run's spend and the cap in cfg.budgetUsd bounds a single tool call rather
  * than the lifetime of the server.
  */
@@ -173,9 +173,9 @@ export function createClient(
   }
 
   /**
-   * Ask Jev one set of typed questions about one state.
+   * Ask the model one set of typed questions about one state.
    *
-   * @param {string|object|Array} state  What Jev reasons over.
+   * @param {string|object|Array} state  What the model reasons over.
    * @param {Record<string, {type, instructions, criteria}>} questions
    * @returns {{answers, usage, model, ms, raw}}
    */
@@ -208,7 +208,7 @@ export function createClient(
     for (const [key, val] of Object.entries(rawAnswers || {})) {
       // Only the bare shape mixes answers with the response's own fields. In
       // the wrapped shape every key is a question, and skipping these there
-      // silently dropped a jev_assess question Claude had keyed "model".
+      // silently dropped a page question the caller had keyed "model".
       if (!wrapped && (key === "usage" || key === "model" || key === "id")) continue;
       const norm = normalizeAnswer(val);
       if (norm) answers[key] = norm;

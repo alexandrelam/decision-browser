@@ -1,18 +1,18 @@
 // Evidence: the passage of the page each answer rests on, quoted verbatim.
 //
-// Without it, Claude got a probability and an excerpt cut from the top of the
+// Without it, the caller got a probability and an excerpt cut from the top of the
 // page. On a 123loger ad the "Lave-linge" line sits in the equipment list,
 // past the excerpt, so a correct "washing machine: yes" could not be checked
 // and every doubtful row cost a second visit to the page. Station names were
 // out of reach entirely: a choice question can say "line 14", not "Olympiades".
 //
-// Jev still never writes. The page is cut into numbered passages, and each of
-// Claude's questions gets a companion choice question, "which passage supports
+// The model still never writes. The page is cut into numbered passages, and each of
+// the caller's questions gets a companion choice question, "which passage supports
 // your answer?", whose options are those numbers. The server then returns the
 // chosen passage as it stands on the page: a selection, not a paraphrase.
 
 import { MAX_CHOICES } from "./config.ts";
-import type { Answer, ClaudeQuestion, DecisionQuestions } from "./types.ts";
+import type { Answer, PageQuestion, DecisionQuestions } from "./types.ts";
 import { textOf } from "../text.ts";
 
 export const EVIDENCE_SUFFIX = "__evidence";
@@ -83,14 +83,14 @@ export function splitPassages(
   return out;
 }
 
-/** The text Jev reads: every passage behind its number. */
+/** The text the model reads: every passage behind its number. */
 export function numberedText(passages: readonly string[]): string {
   return passages.map((p, i) => `[${i + 1}] ${p}`).join("\n");
 }
 
-/** One companion question per question of Claude's, in the Decisions API's shape. */
+/** Build a supporting passage question for each page question. */
 export function evidenceQuestions(
-  questions: readonly Pick<ClaudeQuestion, "key" | "question">[],
+  questions: readonly Pick<PageQuestion, "key" | "question">[],
   count: number,
 ): DecisionQuestions {
   const criteria: Record<string, string> = {};
@@ -111,7 +111,7 @@ export function evidenceQuestions(
 
 /**
  * The quote for one answer, from its companion's normalized answer: the chosen
- * passage verbatim, plus a close runner-up. Null when Jev found nothing.
+ * passage verbatim, plus a close runner-up. Null when the model found nothing.
  */
 export function pickEvidence(answer: Answer | null | undefined, passages: readonly string[]): string | null {
   if (!answer || answer.type !== "choice" || !answer.choice || answer.choice === NONE) return null;

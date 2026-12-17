@@ -1,6 +1,6 @@
 // The action space, and the deterministic gate around it.
 //
-// This table is the security boundary. Jev's answer is never a selector, a URL
+// This table is the security boundary. The model's answer is never a selector, a URL
 // or code — it is a key into a set this file built from an observation we just
 // took. `navigate`, `javascript_tool`, `file_upload` and `upload_image` are
 // absent from the table, so they are unreachable by construction rather than by
@@ -57,7 +57,7 @@ export const OPERATIONS: Record<Operation, OperationSpec> = {
     needsValue: true,
     // The boundary with TYPE_AND_SUBMIT has to be stated, not implied. Left
     // vague ("enter a value into a field"), both read as correct for a search
-    // box and Jev hedged 0.61/0.38 between them — enough to drag a certain
+    // box and the model hedged 0.61/0.38 between them — enough to drag a certain
     // action under the confidence gate and escalate it.
     description:
       "Enter a value into a field and then STOP, leaving it unsubmitted. Only correct when other fields still have to be filled before this form is sent. Never the right choice for a lone search box.",
@@ -69,7 +69,7 @@ export const OPERATIONS: Record<Operation, OperationSpec> = {
   },
   // One decision instead of two.
   //
-  // TYPE_TEXT followed by PRESS_ENTER was costing two full Jev round trips
+  // TYPE_TEXT followed by PRESS_ENTER was costing two full decision round trips
   // (~400ms each) to do what a person does in one gesture, and submitting after
   // typing into a search field is close to deterministic. The browser calls it
   // expands to are ~20ms each, so collapsing the pair is nearly pure saving.
@@ -105,7 +105,7 @@ export const OPERATIONS: Record<Operation, OperationSpec> = {
 // Only ever a step DOWN — the fallback does strictly less than the original,
 // never something it did not ask for. TYPE_AND_SUBMIT into an autocomplete
 // combobox is the case this is for: the typing was right, the blind Enter was
-// not, and handing that back to Claude ended an 8-leg Wikipedia chain on its
+// not, and handing that back to the caller ended an 8-leg Wikipedia chain on its
 // last leg. Typing and letting the next decision pick from the list that opens
 // is what a person would do.
 export const DEMOTIONS: Partial<Record<Operation, Operation>> = {
@@ -120,7 +120,7 @@ export const DEMOTIONS: Partial<Record<Operation, Operation>> = {
 // navigation the step actually cares about is still in flight.
 export const SUBMITTING_OPERATIONS: ReadonlySet<string> = new Set<Operation>(["TYPE_AND_SUBMIT", "PRESS_ENTER"]);
 
-/** Can this operation act on this row? The gate, applied after Jev answers. */
+/** Can this operation act on this row? The gate, applied after the model answers. */
 /** Is `name` one of the operations in the table? */
 export function isOperation(name: unknown): name is Operation {
   return typeof name === "string" && Object.hasOwn(OPERATIONS, name);
@@ -233,7 +233,7 @@ export function availableOperations(rows: Iterable<Row>, scroll: ScrollState | n
   return [...ops];
 }
 
-// A page's own words are the more reliable signal here: Jev's `sensitive`
+// A page's own words are the more reliable signal here: the model's `sensitive`
 // answer is a judgement about consequences, this is a fact about the label.
 // Either one trips the gate, so a miss by one is covered by the other.
 const SENSITIVE_WORDS = [

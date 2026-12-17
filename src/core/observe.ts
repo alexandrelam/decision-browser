@@ -1,4 +1,4 @@
-// Turn a read_page("interactive") dump into typed rows Jev can choose between.
+// Turn a read_page("interactive") dump into typed rows the model can choose between.
 //
 // The grammar comes from generateAccessibilityTree() in extension/content.ts
 // (L207-231). Reproduced here because the parser has to match it exactly:
@@ -171,12 +171,12 @@ export function parsePage(text: string): { rows: Row[]; truncated: boolean } {
 }
 
 /**
- * Narrow the parsed rows to the ones worth offering Jev.
+ * Narrow the parsed rows to the ones worth offering the model.
  *
  * Disabled controls are kept. They used to be dropped, which hid the one fact
- * that explains a stuck form: asked to click Save while Save was disabled, Jev
+ * that explains a stuck form: asked to click Save while Save was disabled, the model
  * could not see Save at all, chose "New product" at 0.52 and handed back a
- * reason that said nothing about the two empty required fields. Now Jev sees
+ * reason that said nothing about the two empty required fields. Now the model sees
  * `button | Save | disabled` in the state, and isCompatible() refuses every
  * disabled row as a target, so none can cost a wasted step.
  *
@@ -222,7 +222,7 @@ export function isToolError(result: ToolResult | string | null | undefined): boo
  * The excerpt's whole job is to show what the element list CANNOT: prose,
  * tables, a revision list, an invoice total. On a page like Wikipedia the body
  * text opens with the navigation — "Read Edit View history Tools Actions
- * General..." — which is word for word the names of rows Jev already has, and
+ * General..." — which is word for word the names of rows the model already has, and
  * it consumed the entire budget before any real content appeared. The per-step
  * `satisfied` check then judged "a list of past revisions is shown" while
  * looking at a menu, and sat on the fence at 0.50.
@@ -235,7 +235,7 @@ export function isToolError(result: ToolResult | string | null | undefined): boo
  * there it is part of a sentence. Removing every occurrence turned "These
  * totals use yesterday's data" into "These use yesterday's data" on a page
  * with a Totals tab, and "Export this report to share it." into "this to
- * share it." on a page with Export and Report buttons. Jev then answered 0.15
+ * share it." on a page with Export and Report buttons. The model then answered 0.15
  * to "is that message shown?" while it was on screen.
  */
 export function dropElementEcho(text: string, rows: ReadonlyArray<Pick<Row, "name">>, title = ""): string {
@@ -385,7 +385,7 @@ function snapshotRow(r: SnapshotRow): Row {
 const snapshotSupport = new WeakMap<CallTool, boolean>();
 
 /**
- * Does this callTool's extension have the hidden Jev tools (browser_snapshot,
+ * Does this callTool's extension have the browser tools (browser_snapshot,
  * browser_settle, browser_act)? They ship together, so the first observation answers
  * for all three. False until that observation has happened.
  */
@@ -473,13 +473,13 @@ async function observeLegacy(
 ): Promise<ObservationResult> {
   const [pageRes, textRes, ctxRes] = await Promise.all([
     // read_page truncates at 50k characters by default, which a large article
-    // reaches while still well inside Jev's context window — rows would be lost
+    // reaches while still well inside the model's context window — rows would be lost
     // before the shortlister ever sees them, and a row that was never observed
     // cannot be chosen. Read wide and let the token budget do the cutting.
     // depth matters as much as max_chars. generateAccessibilityTree stops at 15
     // levels unless told otherwise, and a React form nests its controls deeper
     // than that — on the audited page the section controls sat at depth 20 and
-    // were simply absent from every observation, so Jev was asked to operate a
+    // were simply absent from every observation, so the model was asked to operate a
     // form it could not see.
     callTool("read_page", { tabId, filter: "interactive", max_chars: maxChars, depth }),
     callTool("get_page_text", { tabId }),
@@ -497,7 +497,7 @@ async function observeLegacy(
   // URL are already separate fields in the state, so keeping them here spent
   // about a quarter of the budget restating them.
   //
-  // Keep it SHORT. The excerpt is the only window Jev has onto non-interactive
+  // Keep it SHORT. The excerpt is the only window the model has onto non-interactive
   // content, so the instinct is to send more — but measured on a Wikipedia
   // search box with the query already typed, more prose actively degrades the
   // action decision by diluting it:

@@ -1,7 +1,7 @@
-// Deterministic narrowing of the action space, before any Jev call.
+// Deterministic narrowing of the action space, before any decision call.
 //
 // Why this exists: a Wikipedia article yields 602 usable rows against a
-// 255-option provider ceiling, which forced a Jev *scoring* request on every
+// 255-option provider ceiling, which forced a model scoring request on every
 // single step — doubling the round trips on exactly the pages that are already
 // slowest. It also split probability mass across hundreds of options, which
 // deflated confidence and escalated runs that were going fine.
@@ -75,7 +75,7 @@ export function termsFrom(...sources: unknown[]): Set<string> {
  *
  * Kept deliberately narrow — every pattern here must be one that cannot be the
  * thing the user asked for. A citation marker is never a navigation target; a
- * row with neither a name nor a destination cannot be described to Jev at all.
+ * row with neither a name nor a destination cannot be described to the model at all.
  */
 /** The fields relevance reads. Partial, so a row being built can be scored too. */
 type Scorable = Partial<Row>;
@@ -146,7 +146,7 @@ function withoutSiteTerms(terms: Set<string>, pageUrl: string | undefined): Set<
 }
 
 /**
- * Narrow `rows` to at most `limit`, without asking Jev anything.
+ * Narrow `rows` to at most `limit`, without asking the model anything.
  *
  * When rows say whether they are on screen (a browser_snapshot observation), the
  * action space is what the user can see plus whatever the goal names:
@@ -171,7 +171,7 @@ function withoutSiteTerms(terms: Set<string>, pageUrl: string | undefined): Set<
  * top while body prose runs long. Measured: the target was row 21 on the article
  * page and row 4 on the search page.
  *
- * Returns the surviving rows in document order — Jev reads them as a page.
+ * Returns the surviving rows in document order — the model reads them as a page.
  */
 export interface PrefilterOptions {
   goal?: string | undefined;

@@ -1,10 +1,5 @@
-// The navigator: one Jev decision per browser step, with a deterministic gate
-// between the decision and the action.
-//
-// The division of labour the PRD asks for: Claude plans and supplies text, Jev
-// picks one operation and one target per step, this file checks the pick and
-// carries it out through the ordinary tools, and the extension performs it in
-// the real profile. Jev never sees a selector and never returns one.
+// The caller supplies the plan and values. The decision model chooses an operation
+// and target per step. The navigator validates both before invoking the browser.
 
 import {
   observe,
@@ -54,7 +49,7 @@ import type { DecideArgs, SubgoalArgs } from "./tools.ts";
 import type {
   Answers,
   CallTool,
-  ClaudeQuestion,
+  PageQuestion,
   CompactAnswer,
   Decide,
   ExploreMode,
@@ -76,14 +71,14 @@ export interface Subgoal {
   optional?: boolean | null;
   fillDefaults: boolean;
   /** Asked of the page this leg ends on, once it is done. */
-  questions?: ClaudeQuestion[] | null;
+  questions?: PageQuestion[] | null;
 }
 
 /** A leg as a caller may write it: the tool's snake_case, or camelCase. */
 export type SubgoalInput = Partial<SubgoalArgs> & { successCriteria?: string | undefined };
 
 /**
- * What navigate() accepts: jev_navigate's arguments, plus the camelCase
+ * What navigate() accepts: navigate's arguments, plus the camelCase
  * spellings and the per-call step cap that internal callers pass.
  */
 export interface NavigateInput {
@@ -96,7 +91,7 @@ export interface NavigateInput {
   fill_defaults?: boolean | undefined;
   continue_on_failure?: boolean | undefined;
   continueOnFailure?: boolean | undefined;
-  questions?: ClaudeQuestion[] | undefined;
+  questions?: PageQuestion[] | undefined;
   start_url?: string | undefined;
   final_check?: string | undefined;
   finalCheck?: string | undefined;
@@ -140,7 +135,7 @@ export type Verdict =
       defaulted?: undefined;
     };
 
-/** One Jev request for one step, and how to map its answer back to rows. */
+/** One decision request for one step, and how to map its answer back to rows. */
 export interface StepRequest {
   state: Record<string, unknown>;
   questions: DecisionQuestions;
@@ -221,7 +216,7 @@ interface LegSummary {
   coverage?: Coverage;
 }
 
-/** What jev_navigate returns. */
+/** What navigate returns. */
 export interface NavigateResult {
   status: string;
   reason: string | null;
@@ -241,7 +236,7 @@ export interface NavigateResult {
   run_id?: string;
 }
 
-/** What jev_decide returns: the proposal, and how sure Jev was of it. */
+/** What decideOnce returns: the proposal, and how sure the model was of it. */
 export interface DecideOnceResult {
   status: string;
   reason: string | null;
@@ -270,7 +265,7 @@ type ObserveOutcome = { obs: Observation; failure: null } | { obs: Observation |
 
 const NONE = "NONE";
 
-// How sure Jev must be to type a value into a field whose name shares no word
+// How sure the model must be to type a value into a field whose name shares no word
 // with the value's label. An optional leg asked to type into a comment box, on
 // a page without one, typed into an unrelated field at 0.65, which passed the
 // ordinary gate.
@@ -296,10 +291,10 @@ export function valueFitsField(key: string, row: Row | null | undefined): boolea
 
 // How many times one subgoal may recover from a failure on its own before it
 // hands back. Each recovery is a fresh look at the page and a fresh decision,
-// so this bounds the extra Jev requests a flaky page can cost.
+// so this bounds the extra decision requests a flaky page can cost.
 const MAX_RECOVERIES = 2;
 
-// The longest one WAIT holds for the page to change before Jev looks again.
+// The longest one WAIT holds for the page to change before the model looks again.
 const WAIT_MS = 5000;
 
 /**
@@ -322,12 +317,12 @@ export function navigatesAway(href: string | null | undefined, currentUrl: strin
 /**
  * Does the page's URL contradict what the success criteria say it contains?
  *
- * `satisfied` is Jev's reading of the page, and the page it reads is controls
+ * `satisfied` is the model's reading of the page, and the page it reads is controls
  * plus a short excerpt, not the address bar. Asked whether "tagfilter=mobile
  * edit in the URL" held, it said yes on a URL with no tagfilter at all, and
  * the leg finished without clicking. When the criteria spell out key=value in
  * the URL, that part can be checked exactly, so it is: a mismatch overrides
- * the model. Anything the criteria say in prose is still left to Jev.
+ * the model. Anything the criteria say in prose is still left to the model.
  *
  * Returns the first mismatch as a sentence, or null when nothing contradicts.
  */
@@ -379,7 +374,7 @@ const PLACEHOLDER = /^(|select\b.*|choose\b.*|pick\b.*|--.*|none|n\/a)$/i;
 /**
  * The option fill_defaults picks for a native select given no value: the
  * first one that is a real choice and is not already chosen. Undefined when
- * there is none, in which case the step still asks Claude for a value.
+ * there is none, in which case the step still asks the caller for a value.
  */
 export function defaultOption(row: Row | null | undefined): RowOption | undefined {
   return (row?.options ?? []).find(
@@ -391,11 +386,11 @@ const DEFAULTS_NOTE =
   "Any valid option is acceptable for a choice field (select, combobox, radio, checkbox) that has no provided value. Free text still needs a provided value.";
 
 /**
- * Build the Jev request for one step: the state it reasons over and the four
+ * Build the decision request for one step: the state it reasons over and the four
  * questions, which are answered in parallel inside a single round trip.
  *
  * Rows are addressed as e1..eN, not as ref_N. The mapping back to refs stays in
- * this process, so a ref Jev was not offered cannot come back out of it.
+ * this process, so a ref the model was not offered cannot come back out of it.
  */
 export function buildRequest(
   obs: Pick<Observation, "url" | "title" | "excerpt"> & Partial<Observation>,
@@ -432,7 +427,7 @@ export function buildRequest(
   // not. Removing it to halve the payload was tried and reverted on 2026-09-25:
   // the criteria only describe the options for the TARGET question, so the
   // state listing is the only page context the OPERATION question ever sees.
-  // Without it Jev picked TYPE_TEXT three times in a row on a field it had
+  // Without it the model picked TYPE_TEXT three times in a row on a field it had
   // already filled, and a task that had been finishing in four steps escalated.
   const state: Record<string, unknown> = {
     goal,
@@ -444,7 +439,7 @@ export function buildRequest(
     values: valueKeys,
   };
   // What this leg already did. Without it every decision is made from scratch,
-  // and on the audited admin page Jev clicked "New product" three times in a
+  // and on the audited admin page the model clicked "New product" three times in a
   // row because each look at the open form still read as "not open yet".
   if (history.length) state.history = history;
   if (fillDefaults) state.defaults = DEFAULTS_NOTE;
@@ -501,7 +496,7 @@ function goalQuestions(
   // (see TARGET_HEADS). A head with no legal rows is omitted: a Choice needs
   // something to choose between, and an empty criteria object is malformed.
   //
-  // renderRow is the single row renderer, so what Jev chooses between carries
+  // renderRow is the single row renderer, so what the model chooses between carries
   // the same detail the state listing does (value, type, options).
   for (const [head, spec] of Object.entries(TARGET_HEADS)) {
     const criteria: Record<string, string> = {};
@@ -526,12 +521,12 @@ function goalQuestions(
     };
   }
 
-  // Asked on every step, not only when Jev volunteers DONE.
+  // Asked on every step, not only when the model volunteers DONE.
   //
   // Questions in one Decisions request are evaluated in parallel, so this costs
-  // essentially nothing — and it removes two round trips per task: the step Jev
+  // essentially nothing — and it removes two round trips per task: the step the model
   // used to spend choosing DONE, and the separate confirmation request that
-  // followed it. On a 4-step task those were 2 of the 5 Jev requests.
+  // followed it. On a 4-step task those were 2 of the 5 decision requests.
   //
   // It also means completion is noticed the moment it happens, including when
   // the goal is already met on arrival.
@@ -567,7 +562,7 @@ export function answersFor(answers: Answers, prefix: string): Answers {
 }
 
 /**
- * Apply every deterministic check to Jev's answers.
+ * Apply every deterministic check to the model's answers.
  *
  * Never skipped, and deliberately ordered so the cheapest structural failures
  * (unknown operation, unknown ref) are caught before the judgement calls.
@@ -643,7 +638,7 @@ export function validate(
         };
       }
       // Both operations say "act on this field through this head"; they differ
-      // only in the part the element refuses. So the mass Jev split between
+      // only in the part the element refuses. So the mass the model split between
       // them is all confidence in the part that survives.
       confidence = (opAns.probabilities?.[operation] ?? opAns.confidence ?? 0) + (opAns.probabilities?.[lesser] ?? 0);
       demotedFrom = operation;
@@ -695,7 +690,7 @@ export function validate(
       key !== undefined && key !== NONE && values && Object.hasOwn(values, key) ? values[key] : undefined;
     const fits = provided !== undefined;
     // Choice fields only. A select's options are the page's own values, so
-    // picking one invents nothing; a text field would need Jev to write text,
+    // picking one invents nothing; a text field would need the model to write text,
     // which it never does.
     const fallback = !fits && fillDefaults && operation === "SELECT" ? defaultOption(row) : undefined;
     if (fallback) {
@@ -749,7 +744,7 @@ async function observeOrFail(
       obs,
       failure: {
         status: "blocked",
-        reason: `${hostOf(obs.url)} is outside the configured jev.allowed_domains / blocked in jev.blocked_domains, so no page content was sent and no action was taken.`,
+        reason: `${hostOf(obs.url)} is outside the domains permitted by DECISION_ALLOWED_DOMAINS and DECISION_BLOCKED_DOMAINS, so no page content was sent and no action was taken.`,
       },
     };
   }
@@ -779,7 +774,7 @@ function topTargets(
     });
 }
 
-/** One observation + one decision, with no action. Backs the jev_decide tool. */
+/** One observation + one decision, with no action. */
 export async function decideOnce(
   callTool: CallTool,
   client: DecisionClient,
@@ -914,7 +909,7 @@ const brief = (r: Row): BriefRow => ({
  *
  * The audited run stopped with "Confidence 0.52 is below the 0.6 threshold for
  * CLICK on button New product" while the real story was on screen: Save was
- * disabled because Category and Format were empty. Claude had to take a
+ * disabled because Category and Format were empty. The caller had to take a
  * screenshot to learn that, then finished the form by hand. Said in the
  * reason, it is a one-call fix: add legs for the fields, then retry.
  *
@@ -953,7 +948,7 @@ export function diagnoseStop(
  *
  * `ctx` is shared across the subgoals of a call: it carries the observation
  * (so a subgoal starts from the page the previous one left), the wall-clock
- * deadline, the running step number and the browser/Jev time split.
+ * deadline, the running step number and the browser/model time split.
  */
 async function runSubgoal(
   callTool: CallTool,
@@ -975,14 +970,14 @@ async function runSubgoal(
   const { goal, successCriteria, values, fillDefaults } = sub;
 
   const steps: ActionStep[] = [];
-  // The last few actions, fed back to Jev on every decision (see buildRequest).
+  // The last few actions, fed back to the model on every decision (see buildRequest).
   const history: Array<Record<string, unknown>> = [];
   let lastSignature: string | null = null;
   let unchangedStreak = 0;
   const actionCounts = new Map<string, number>();
 
   // Failures the loop gets past on its own, instead of handing each one to
-  // Claude. Most hand-backs in real runs were not doubt, they were a page
+  // the caller. Most hand-backs in real runs were not doubt, they were a page
   // mid-flight: an action that failed on a re-render, or a page that took
   // longer to update than the settle window. A fresh look and a fresh decision
   // clears those. `failedActions` keeps it honest: an action that already
@@ -1036,11 +1031,11 @@ async function runSubgoal(
       return stop("limit_reached", `Time limit reached after ${steps.length} steps of this subgoal.`, { fatal: true });
     }
     const stepStart = Date.now();
-    // Two counters on purpose: `decisionNo` numbers every Jev decision for the
+    // Two counters on purpose: `decisionNo` numbers every decision for the
     // trace, while a step in the result is numbered only when an action is
     // actually taken. The iteration that spots completion makes a decision and
     // performs nothing, and would otherwise leave a gap in the step numbering
-    // that Claude reads.
+    // that the caller reads.
     const i = ++ctx.decisionNo;
 
     // Reuse the observation taken after the previous action instead of taking
@@ -1173,7 +1168,7 @@ async function runSubgoal(
     if (!verdict.ok) return stop(verdict.status, verdict.reason);
 
     if (verdict.operation === "DONE") {
-      // Jev says finished, the page says otherwise — exactly the disagreement
+      // The model says finished, the page says otherwise — exactly the disagreement
       // success_criteria exists to catch. DONE is now a signal, not a gate.
       steps.push({
         i: ++ctx.actionNo,
@@ -1222,7 +1217,7 @@ async function runSubgoal(
       );
     }
 
-    // Act. A ref can go stale between the observation and here — the Jev call
+    // Act. A ref can go stale between the observation and here — the decision call
     // sits in between — so a ref failure re-observes and retries the same
     // operation once against the row that now carries that label.
     const actStart = Date.now();
@@ -1303,7 +1298,7 @@ async function runSubgoal(
     // navigation that is still in flight microseconds later, and the browser
     // calls themselves take ~20ms, so reading straight away can catch the old
     // page and conclude nothing happened. The loop used to get this settle time
-    // by accident, from the ~400ms Jev round trip of the following step;
+    // by accident, from the ~400ms decision round trip of the following step;
     // TYPE_AND_SUBMIT does three calls back to back and removed it, which left
     // a successful search looking like a no-op.
     //
@@ -1522,7 +1517,7 @@ function carryFor(
 }
 
 /**
- * The page's controls as Claude should see them on hand-back: by real ref, so
+ * The page's controls as the caller should see them on hand-back: by real ref, so
  * a fallback click can use `ref` instead of reading coordinates off a
  * screenshot; disabled ones included and marked; the rows the stuck leg names
  * first, then what is on screen. Kept in document order.
@@ -1550,22 +1545,22 @@ export function handbackRows(
 // does not (explore.ts), so a fact below the first few thousand characters,
 // or in the twentieth card of a listing, is no longer out of reach.
 const ANSWER_TEXT_CHARS = 6000;
-// How much of that text comes back to Claude in page_excerpt.
+// How much of that text comes back to the caller in page_excerpt.
 const EXCERPT_RETURN_CHARS = 1500;
 
-/** Mean confidence of Claude's questions' answers, to compare two readings. */
-function meanConfidence(got: Answers, questions: readonly ClaudeQuestion[]): number {
+/** Compare two readings by the mean confidence of their answers. */
+function meanConfidence(got: Answers, questions: readonly PageQuestion[]): number {
   if (!questions.length) return 1;
   return questions.reduce((a, q) => a + (got[q.key]?.confidence ?? 0), 0) / questions.length;
 }
 
 /**
- * Ask Claude's questions, and a final check, about the page as it is now. The
+ * Ask the caller's questions, and a final check, about the page as it is now. The
  * page is read whole, or explored when it is too long for one request, then
  * cut into numbered passages so each answer comes back with the passage it
- * rests on, quoted verbatim, as jev_assess does. An explored reading that
+ * rests on, quoted verbatim. An explored reading that
  * leaves an answer unsure gets one wider look. Throws when the page cannot be
- * read or Jev cannot answer.
+ * read or the model cannot answer.
  */
 async function answerOnPage(
   callTool: CallTool,
@@ -1574,7 +1569,7 @@ async function answerOnPage(
   ctx: RunContext,
   trace: Trace,
   tabId: number,
-  { questions, finalCheck, leg }: { questions: ClaudeQuestion[] | null; finalCheck: string | null; leg?: number },
+  { questions, finalCheck, leg }: { questions: PageQuestion[] | null; finalCheck: string | null; leg?: number },
 ): Promise<{
   answers: Record<string, CompactAnswer | null> | null;
   verified: number | null;
@@ -1611,13 +1606,13 @@ async function answerOnPage(
   const rows = prefilter(obs.rows, { goal: intent, limit: cfg.maxRows, pageUrl: obs.url }).rows;
   const ask = async (text: string): Promise<{ got: Answers; passages: string[] }> => {
     const passages = questions ? splitPassages(text) : [];
-    const jevQuestions: DecisionQuestions = {};
+    const decisionQuestions: DecisionQuestions = {};
     if (questions) {
-      Object.assign(jevQuestions, buildQuestions(questions));
-      if (passages.length) Object.assign(jevQuestions, evidenceQuestions(questions, passages.length));
+      Object.assign(decisionQuestions, buildQuestions(questions));
+      if (passages.length) Object.assign(decisionQuestions, evidenceQuestions(questions, passages.length));
     }
     if (finalCheck) {
-      jevQuestions["verified"] = {
+      decisionQuestions["verified"] = {
         type: "noul",
         instructions: `Is ALL of this true of the page right now: ${finalCheck}`,
         criteria: {
@@ -1634,7 +1629,7 @@ async function answerOnPage(
         page_text: passages.length ? numberedText(passages) : text,
         elements: rows.map((r, k) => renderRow(r, `e${k + 1}`)),
       },
-      jevQuestions,
+      decisionQuestions,
     );
     return { got, passages };
   };
@@ -1683,7 +1678,7 @@ async function answerOnPage(
   return { answers, verified, obs, coverage: page?.coverage ?? null };
 }
 
-/** The full loop over one or more subgoals. Backs the jev_navigate tool. */
+/** The full loop over one or more subgoals. */
 export async function navigate(
   callTool: CallTool,
   client: DecisionClient,
@@ -1700,8 +1695,8 @@ export async function navigate(
     return { status: "error", reason: "Nothing to do: give a goal, subgoals, or questions about the current page." };
   }
 
-  // Refused before anything is opened or clicked, as jev_assess does.
-  const questionsProblem = (list: ClaudeQuestion[]) =>
+  // Refused before anything is opened or clicked.
+  const questionsProblem = (list: PageQuestion[]) =>
     questionsError(list) ??
     (list.some((q) => q.key === "verified")
       ? 'Question key "verified" is reserved for final_check; use another name.'
@@ -1751,7 +1746,7 @@ export async function navigate(
   let status = "done";
   let reason: string | null = null;
   // Set when a leg stops the run: what is in the way, and the legs after it,
-  // echoed verbatim so Claude can re-call with [fix-up legs, ...remaining].
+  // echoed verbatim so the caller can re-call with [fix-up legs, ...remaining].
   let blockers: Blockers | null = null;
   let remaining: SubgoalInput[] | null = null;
   let stoppedLeg: Subgoal | null = null;
@@ -1769,7 +1764,7 @@ export async function navigate(
     if (status !== "done" && obs?.truncated) {
       reason = `${reason ?? "Stopped."} NOTE: the page was too large to read in full (read_page truncated it), so some controls were never observed and could not be chosen. Try a narrower start_url, or scroll to the relevant part first.`;
     }
-    // wall ≈ jev + browser + settle. settle is time spent deliberately
+    // wall ≈ decision + browser + settle. settle is time spent deliberately
     // waiting for the page, which neither of the other two counts.
     const usage: TraceUsage = {
       ...client.totals,
@@ -1785,7 +1780,7 @@ export async function navigate(
       final_url: obs?.url ?? "",
       final_title: obs?.title ?? "",
       reason,
-      // The final page, so Claude can carry on without spending a turn on
+      // The final page, so the caller can carry on without spending a turn on
       // read_page just to find out where the loop left the tab.
       ...(answers ? { answers } : {}),
       ...(answers && answersNote ? { answers_note: answersNote } : {}),
@@ -1797,7 +1792,7 @@ export async function navigate(
             url: obs.url,
             title: obs.title,
             text: obs.excerpt.slice(0, EXCERPT_RETURN_CHARS),
-            // Rendered by ref, not e-id: these are what Claude acts on if it
+            // Rendered by ref, not e-id: these are what the caller acts on if it
             // has to take a step itself. More of them when it will.
             interactive: handbackRows(obs, stoppedLeg, status === "done" ? 40 : 80),
           }
@@ -1812,9 +1807,9 @@ export async function navigate(
     return out;
   };
 
-  // Only Claude navigates. `navigate` is not in the action space, so this is
+  // Only the caller navigates. `navigate` is not in the action space, so this is
   // the single point at which the loop can change the URL, and it happens
-  // before any Jev call.
+  // before any decision call.
   if (startUrl) {
     const res = await callTool("navigate", { url: startUrl, tabId });
     if (isToolError(res)) {
@@ -1887,7 +1882,7 @@ export async function navigate(
       continue;
     }
     // Stop at the first leg that does not finish, and say which one it was so
-    // Claude knows where to pick the task back up.
+    // The caller knows where to pick the task back up.
     if (leg.status !== "done") {
       if (subgoals.length > 1) {
         reason = `Subgoal ${idx + 1} of ${subgoals.length} ("${sub.goal}") stopped: ${leg.reason}`;
@@ -1903,7 +1898,7 @@ export async function navigate(
   }
 
   // Every leg ran, but some were skipped. `partial` says the run went the whole
-  // way; the reason lists exactly which legs Claude still owes.
+  // way; the reason lists exactly which legs the caller still owes.
   if (!stopped && skipped.length) {
     const list = skipped.map((s) => `${s.i} ("${s.goal}"): ${s.status} — ${s.reason}`).join("; ");
     if (skipped.length === subgoals.length) {
@@ -1927,8 +1922,8 @@ export async function navigate(
   // leg had just set. One question against the whole intended end state is the
   // only thing that catches it.
   //
-  // Claude's own questions ride in the same request. They are how a task ends
-  // in verification without Claude reading the page: "is the Enable switch
+  // The caller's own questions ride in the same request. They are how a task ends
+  // in verification without the caller reading the page: "is the Enable switch
   // off?" was thirteen manual calls in the audited run. final_check only
   // judges a run that claims to be done. The questions are answered whatever
   // the outcome, marked when the page is where a leg stopped: withholding them

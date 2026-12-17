@@ -79,3 +79,11 @@ test("custom providers must report sensitivity for proposed operations",async t=
   const {client}=await provider({model:"test",endpoint:"http://localhost:9000"},{});
   await assert.rejects(client.decide({}, {sensitive:{type:"noul",criteria:{},instructions:"Risk?"}}),/sensitivity/);
 });
+
+test("decision settings override legacy model settings and retain fallbacks",async()=>{
+  const {cfg}=await provider({}, {OPENROUTER_API_KEY:"test",DECISION_MODEL:"current",JEV_MODEL:"old",
+    DECISION_MAX_STEPS:"7",JEV_MAX_STEPS:"3",JEV_MAX_MS:"12000"});
+  assert.equal(cfg.model,"current");
+  assert.equal(cfg.maxSteps,7);
+  assert.equal(cfg.maxMs,12000);
+});

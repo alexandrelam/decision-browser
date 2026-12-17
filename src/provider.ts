@@ -1,12 +1,12 @@
 import { pathToFileURL } from "node:url";
-import { resolveConfig } from "./core/config.ts";
+import { configuredModel, resolveConfig } from "./core/config.ts";
 import { createClient, type Adapter } from "./core/client.ts";
 
 type Options = {model?:string; endpoint?:string; adapter?:string};
 
 export async function provider(options:Options, env = process.env) {
   const endpoint = options.endpoint ?? env.DECISION_BASE_URL;
-  const model = options.model ?? env.DECISION_MODEL ?? env.JEV_MODEL;
+  const model = options.model ?? configuredModel(env);
   if (options.adapter && endpoint) throw Error("Choose either --adapter or a Decisions endpoint");
   if ((options.adapter || endpoint) && !model) throw Error("Specify --model for a custom provider");
   const cfg = resolveConfig({...env, DECISION_MODEL:model});
@@ -26,6 +26,6 @@ export async function provider(options:Options, env = process.env) {
     cfg.provider = url.origin;
     cfg.baseUrl = url.href;
     cfg.apiKey = env.DECISION_API_KEY || "";
-  } else if (!cfg.apiKey) throw Error("Set OPENROUTER_API_KEY or JEV_OPENROUTER_API_KEY");
+  } else if (!cfg.apiKey) throw Error("Set OPENROUTER_API_KEY for the default provider");
   return {cfg,client:createClient(cfg,adapter ? {adapter} : {})};
 }

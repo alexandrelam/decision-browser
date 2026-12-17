@@ -10,10 +10,10 @@ Use Node 22.13+ and npm. From this folder, install dependencies with `npm ci`. K
 - `npm run smoke` uses a local fixture and real browser without a key.
 - `npm run live` runs [this two-leg plan](examples/plan.json) against that fixture through OpenRouter. It checks the final URL, sets a $0.02 decision budget and closes its isolated session.
 
-For the default provider, set either `OPENROUTER_API_KEY` or `JEV_OPENROUTER_API_KEY` in the environment. The first takes precedence. If the Windows user variable is set but the current shell predates it, refresh just that variable in PowerShell.
+For the default provider, set `OPENROUTER_API_KEY` in the environment. If the Windows user variable is set but the current shell predates it, refresh just that variable in PowerShell.
 
 ```powershell
-$env:JEV_OPENROUTER_API_KEY = [Environment]::GetEnvironmentVariable('JEV_OPENROUTER_API_KEY','User')
+$env:OPENROUTER_API_KEY = [Environment]::GetEnvironmentVariable('OPENROUTER_API_KEY','User')
 npm run live
 ```
 
@@ -31,7 +31,7 @@ For a different API or local model, use `--adapter ./my-adapter.mjs --model my-m
 
 Each question has instructions, criteria and a type. Return answers keyed by the same identifiers, including any speculative `next_` questions. For `choice` return `{choice, confidence}` using an offered key. For `noul` return `{noul: probability}` between 0 and 1. For `score` return `{score, confidence}`. Include sensitivity probabilities for proposed operations. See [the client contract](src/core/client.ts).
 
-Existing `JEV_*` loop settings remain fallbacks for `DECISION_*`. Timing is now reported as `decision_ms`. Use `--session jev-runner` to access a session started under the old default.
+The legacy key `JEV_OPENROUTER_API_KEY` still works. Existing `JEV_*` loop settings remain fallbacks for `DECISION_*`. Timing is now reported as `decision_ms`. Use `--session jev-runner` to access a session started under the old default.
 
 ## Run a goal
 

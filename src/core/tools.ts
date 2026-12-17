@@ -1,13 +1,10 @@
 import { z } from "zod";
 
-
-
-// One question Claude asks Jev, shared by jev_assess (per item) and
-// jev_navigate (about the page the run ends on).
+// Questions supplied by the caller for a subgoal or the final page.
 const QUESTION = z.object({
   key: z.string().describe("Short identifier used in the results, e.g. good_deal."),
   type: z.enum(["yes_no", "choice", "score"]),
-  question: z.string().describe("The question, stated fully — Jev sees nothing else of your intent."),
+  question: z.string().describe("The question, stated fully — the model sees nothing else of your intent."),
   yes: z.string().optional().describe("yes_no: what counts as yes. Default 'Yes'."),
   no: z.string().optional().describe("yes_no: what counts as no. Default 'No'."),
   options: z.record(z.string()).optional().describe("choice: {key: description}, at least two."),
@@ -21,11 +18,11 @@ const EXPLORE = z
   .enum(["auto", "always", "never"])
   .optional()
   .describe(
-    "How a page too long for one Jev request is read. auto (default): read whole when it fits, else explored — the page is mapped into regions (sections, cards, panels), Jev scores them, opens the promising ones and answers from those, or from the passages it picked out of them; unsure answers get one wider look. The answer then carries `coverage` (regions and characters read of the total). always: explore even a short page. never: the old single read, cut at the length limit.",
+    "How a page too long for one decision request is read. auto (default): read whole when it fits, else explored — the page is mapped into regions (sections, cards, panels), the model scores them, opens the promising ones and answers from those, or from the passages it picked out of them; unsure answers get one wider look. The answer then carries `coverage` (regions and characters read of the total). always: explore even a short page. never: the old single read, cut at the length limit.",
   );
 
 const FILL_DEFAULTS =
-  "Where a choice field (select, combobox, radio, checkbox) has no value in `values`, any valid option is acceptable and Jev picks the first real one. Never applies to free-text fields, which still return needs_value. Use it for forms whose choices you don't care about, e.g. test data.";
+  "Where a choice field (select, combobox, radio, checkbox) has no value in `values`, any valid option is acceptable and the model picks the first real one. Never applies to free-text fields, which still return needs_value. Use it for forms whose choices you don't care about, e.g. test data.";
 
 const NAVIGATE_SHAPE = {
   goal: z
@@ -76,14 +73,14 @@ const NAVIGATE_SHAPE = {
     .record(z.string())
     .optional()
     .describe(
-      "Text you supply for any field that has to be filled, as {label: value}. Jev picks which value belongs in which field but never invents one — if a field needs a value you did not provide, the call returns needs_value.",
+      "Text you supply for any field that has to be filled, as {label: value}. The model picks which value belongs in which field but never invents one — if a field needs a value you did not provide, the call returns needs_value.",
     ),
   fill_defaults: z.boolean().optional().describe(`Every leg, unless a leg sets its own. ${FILL_DEFAULTS}`),
   questions: z
     .array(QUESTION)
     .optional()
     .describe(
-      'Your questions about the page the run ends on, answered by Jev once every leg has finished (in the same request as final_check), and returned under `answers` as probabilities, each with `evidence`: the passage of the page it rests on, quoted verbatim. Use them for verification — "is the Enable switch off?", "does the list show the new item?" — instead of taking a screenshot or reading the page yourself. When a leg stops the run they are still answered, about the page it stopped on, and `answers_note` says so. With no `goal` or `subgoals`, the call only answers these about the current page.',
+      'Your questions about the page the run ends on, answered by the model once every leg has finished (in the same request as final_check), and returned under `answers` as probabilities, each with `evidence`: the passage of the page it rests on, quoted verbatim. Use them for verification — "is the Enable switch off?", "does the list show the new item?" — instead of taking a screenshot or reading the page yourself. When a leg stops the run they are still answered, about the page it stopped on, and `answers_note` says so. With no `goal` or `subgoals`, the call only answers these about the current page.',
     ),
   start_url: z.string().optional().describe("Navigate here before the first step. The loop itself can never navigate."),
   final_check: z
@@ -112,7 +109,7 @@ const NAVIGATE_SHAPE = {
       "Permit actions that look destructive or irreversible (pay, delete, send, publish, submit). Default false, which stops and asks instead. Only set this when the user has asked for that specific action.",
     ),
   explore: EXPLORE.describe(
-    `${EXPLORE.description} For steps: when Jev is unsure or sees nothing that helps on screen, it maps the whole page and decides again with the controls of the regions the goal is about, on screen or not, before handing back.`,
+    `${EXPLORE.description} For steps: when the model is unsure or sees nothing that helps on screen, it maps the whole page and decides again with the controls of the regions the goal is about, on screen or not, before handing back.`,
   ),
 } satisfies z.ZodRawShape;
 

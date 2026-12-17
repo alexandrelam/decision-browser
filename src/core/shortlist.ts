@@ -1,4 +1,4 @@
-// Fitting a large page into Jev's 32k-token context.
+// Fitting a large page into the 32k-token planning budget.
 //
 // The PRD framed this as a row count ("more than about 120 rows"). Row count is
 // a poor proxy — one row carrying a 100-char name and a long href costs several
@@ -12,11 +12,11 @@
 import { prefilter } from "./relevance.ts";
 import type { Decide, DecisionQuestions, Row } from "./types.ts";
 
-export const JEV_CONTEXT_TOKENS = 32_000;
+export const DECISION_CONTEXT_TOKENS = 32_000;
 
 // Leave the question criteria, instructions and the answer room. The state is
 // the part that scales with the page; everything else is roughly fixed.
-export const STATE_TOKEN_BUDGET = 20_000;
+export const STATE_TOKEN_BUDGET = DECISION_CONTEXT_TOKENS - 12_000;
 
 /** Rough but stable: ~4 characters per token for this kind of text. */
 export function estimateTokens(value: unknown): number {
@@ -24,7 +24,7 @@ export function estimateTokens(value: unknown): number {
   return Math.ceil(s.length / 4);
 }
 
-/** The one-line form of a row that Jev sees, as both state and criteria. */
+/** The one-line form of a row that the model sees, as both state and criteria. */
 export function renderRow(row: Row, id: string): string {
   const bits = [id, row.role || "element"];
   if (row.name) bits.push(row.name);
@@ -42,7 +42,7 @@ export function renderRow(row: Row, id: string): string {
   }
   if (row.required) extra.push("required");
   // Said outright, not left to inference: a disabled Save is usually the
-  // reason a form leg is stuck, and Jev can only report that if it sees it.
+  // reason a form leg is stuck, and the model can only report that if it sees it.
   if (row.disabled) extra.push("disabled");
   if (row.readonly) extra.push("readonly");
   if (row.options?.length)
@@ -116,7 +116,7 @@ export async function shortlistRows(
 ): Promise<Shortlist> {
   // Deterministic narrowing first. It costs nothing, and on a dense page it
   // usually gets under the cap on its own — which is the whole point, because
-  // the scoring pass below is a second Jev round trip on every step.
+  // the scoring pass below is a second decision round trip on every step.
   const pre = prefilter(rows, { goal, successCriteria, values, limit: maxRows, pageUrl });
   const narrowed = pre.rows;
 
@@ -137,7 +137,7 @@ export async function shortlistRows(
   rows = narrowed;
   const sections = splitSections(rows);
 
-  // No scorer available (jev_decide's advisory path, or a client-less test):
+  // No scorer available (decideOnce's advisory path, or a client-less test):
   // keep the head of the page deterministically rather than guessing.
   if (typeof decide !== "function" || sections.length < 2) {
     const kept = rows.slice(0, maxRows);
@@ -175,7 +175,7 @@ export async function shortlistRows(
     kept.push(...sec);
     if (kept.length >= maxRows) break;
   }
-  // Put survivors back in document order — Jev reads them as a page, and
+  // Put survivors back in document order — the model reads them as a page, and
   // relevance order would scramble the reading.
   const keptSet = new Set(kept);
   const ordered = rows.filter((r) => keptSet.has(r));

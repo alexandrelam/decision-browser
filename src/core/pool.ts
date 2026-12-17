@@ -1,4 +1,4 @@
-// Bounded concurrency for independent Jev requests and page reads.
+// Bounded concurrency for independent decision requests and page reads.
 
 /** Run `fn` over `items` with at most `n` in flight, keeping order. */
 export async function pool<T, R>(items: readonly T[], n: number, fn: (item: T, i: number) => Promise<R>): Promise<R[]> {

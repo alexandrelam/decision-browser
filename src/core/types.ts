@@ -1,4 +1,4 @@
-// Shapes shared across the Jev modules: what the browser tools return, what a
+// Shapes shared across the decision modules: what the browser tools return, what a
 // page observation holds, and what the Decisions API is asked and answers.
 
 /** Arguments to a browser tool. */
@@ -149,7 +149,7 @@ export interface ClientTotals {
   resolved_model: string | null;
 }
 
-/** Asks Jev one set of questions about one state. */
+/** Asks the model one set of questions about one state. */
 export type Decide = (
   state: unknown,
   questions: DecisionQuestions,
@@ -161,7 +161,7 @@ export interface DecisionClient {
   readonly totals: ClientTotals;
 }
 
-/** The resolved Jev configuration (see config.ts). */
+/** The resolved decision configuration (see config.ts). */
 export interface DecisionConfig {
   provider: string;
   apiKey: string;
@@ -188,8 +188,8 @@ export interface DecisionConfig {
 /** When a long page is explored region by region instead of read in one shot. */
 export type ExploreMode = "auto" | "always" | "never";
 
-/** One of Claude's own questions, as jev_assess and jev_navigate accept them. */
-export interface ClaudeQuestion {
+/** A page question supplied by the caller. */
+export interface PageQuestion {
   key: string;
   type: "yes_no" | "choice" | "score";
   question: string;
@@ -199,7 +199,7 @@ export interface ClaudeQuestion {
   scale?: string[] | undefined;
 }
 
-/** One answer compacted for Claude to read. */
+/** One answer compacted for the caller to read. */
 export interface CompactAnswer {
   yes?: number;
   choice?: string | undefined;

@@ -1,4 +1,4 @@
-// Per-run traces, written to ~/.config/open-claude-in-chrome/jev-runs/<id>.json.
+// Optional run traces are saved in the directory selected by the CLI.
 //
 // Local only, and deliberately so: a trace holds page labels and the text the
 // caller supplied, which is exactly the material the privacy warning is about.
@@ -67,7 +67,7 @@ export function newRunId(): string {
  *
  * The full traces are large and one file each, which is right for debugging a
  * single run and useless for the question that actually matters: how often does
- * this hand back to Claude, and at what confidence. The PRD sets a target of
+ * this hand back to the caller, and at what confidence. The PRD sets a target of
  * under 30% escalation and nothing measured it. This is the cheapest thing that
  * makes the rate and the confidence spread computable from real usage, so
  * min_confidence can be tuned from data rather than from a guess.

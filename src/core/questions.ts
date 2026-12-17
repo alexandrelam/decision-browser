@@ -1,17 +1,17 @@
-// Claude's own questions, as jev_assess and jev_navigate both accept them.
+// Convert the caller's page questions to the provider's question format.
 //
-// Claude writes a question once ("is the toggle off?", "is this a good
-// deal?") and Jev answers it with a probability over options Claude defined —
+// The caller writes a question once ("is the toggle off?", "is this a good
+// deal?") and the model answers it with a probability over options the caller defined —
 // it never writes text. These helpers turn the tool's question list into the
 // Decisions API's shape, refuse a malformed list before any browsing, and
-// compact an answer for Claude to read.
+// compact an answer for the caller to read.
 
-import type { Answer, ClaudeQuestion, CompactAnswer, DecisionQuestions } from "./types.ts";
+import type { Answer, PageQuestion, CompactAnswer, DecisionQuestions } from "./types.ts";
 
 const RESERVED_KEYS = new Set(["model", "usage", "id"]);
 
-/** Claude's question spec, as the Decisions API wants it. */
-export function buildQuestions(questions: readonly ClaudeQuestion[]): DecisionQuestions {
+/** The caller's question spec, as the Decisions API wants it. */
+export function buildQuestions(questions: readonly PageQuestion[]): DecisionQuestions {
   const out: DecisionQuestions = {};
   for (const q of questions) {
     const instructions = q.question;
@@ -35,7 +35,7 @@ export function questionsError(questions: unknown): string | null {
   if (!Array.isArray(questions) || questions.length === 0) return "At least one question is required.";
   const keys = new Set<string>();
   // Checked field by field below: this list comes straight off the wire.
-  for (const q of questions as Partial<ClaudeQuestion>[]) {
+  for (const q of questions as Partial<PageQuestion>[]) {
     if (!q.key || !/^[A-Za-z_][\w-]{0,40}$/.test(q.key)) return `Question key "${q.key}" must be a short identifier.`;
     if (keys.has(q.key)) return `Question key "${q.key}" is used twice.`;
     // The client reads a bare response's own fields under these names.
@@ -57,7 +57,7 @@ export function questionsError(questions: unknown): string | null {
 }
 
 /**
- * One answer, compacted for Claude to read in a table.
+ * One answer, compacted for the caller to read in a table.
  *
  * The full distributions stay out: across 30 items they are most of the
  * payload and almost all zeros. What is kept is what a decision needs — the

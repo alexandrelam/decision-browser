@@ -5,7 +5,7 @@
 // Two halves. `validate()` is tested directly, because it is the deterministic
 // check that stands between a model's answer and a click in someone's real,
 // logged-in browser, and every one of its refusals should be legible on its own.
-// Then the loop is driven end to end against a fake browser and a fake Jev, to
+// Then the loop is driven end to end against a fake browser and a fake model, to
 // pin the terminal states and the three ways it gives up: no progress, the same
 // action over and over, and the caps.
 //
@@ -32,7 +32,7 @@ import { textOf } from "../text.ts";
 import type {
   Answer,
   Answers,
-  ClaudeQuestion,
+  PageQuestion,
   DecideResult,
   DecisionClient,
   DecisionQuestion,
@@ -62,7 +62,7 @@ function eq(a: unknown, b: unknown, msg: string): void {
 
 const CFG = {
   ...resolveConfig({ OPENROUTER_API_KEY: "k" }),
-  tracesDir: fs.mkdtempSync(path.join(os.tmpdir(), "jev-trace-")),
+  tracesDir: fs.mkdtempSync(path.join(os.tmpdir(), "decision-browser-trace-")),
 };
 
 const row = (o: Partial<Row>): Row => ({
@@ -104,7 +104,7 @@ await check("validate passes a confident, compatible, harmless action", async ()
   eq(v.row?.ref, "ref_3", "resolved to the real ref");
 });
 
-await check("validate rejects a ref Jev was never offered", async () => {
+await check("validate rejects a ref the model was never offered", async () => {
   // The whole containment argument rests on this: eN is a key into a set we
   // just built, so anything else is not a stale ref, it is not a ref at all.
   const map = new Map([["e1", row({ role: "button", name: "Search" })]]);
@@ -241,7 +241,7 @@ await check("allow_sensitive lets a deliberate destructive action through", asyn
   eq(v.sensitive, true, "still flagged for the trace");
 });
 
-await check("needs_value names the field, so Claude knows what to supply", async () => {
+await check("needs_value names the field, so the caller knows what to supply", async () => {
   const map = new Map([["e1", row({ role: "textbox", name: "Coupon code", type: "text" })]]);
   const v = validate(
     {
@@ -259,7 +259,7 @@ await check("needs_value names the field, so Claude knows what to supply", async
   assert(v.reason?.includes("textbox"), "names the role");
 });
 
-await check("BLOCKED from Jev is a clean stop, not an error", async () => {
+await check("BLOCKED from the model is a clean stop, not an error", async () => {
   const v = validate({ operation: choice("BLOCKED", 0.8), sensitive: noul(0), satisfied: notYet }, new Map(), CFG, {
     allowSensitive: false,
     values: {},
@@ -267,7 +267,7 @@ await check("BLOCKED from Jev is a clean stop, not an error", async () => {
   eq(v.status, "blocked", "status");
 });
 
-await check("buildRequest never puts a ref in front of Jev", async () => {
+await check("buildRequest never puts a ref in front of the model", async () => {
   const obs = { url: "https://x.test", title: "T", excerpt: "e", rows: [] };
   const rows = [row({ ref: "ref_77", role: "button", name: "Go" })];
   const { state, questions, idMap } = buildRequest(obs, rows, { goal: "g", successCriteria: "s", values: {} });
@@ -389,7 +389,7 @@ function fakeBrowser({
   return { callTool, calls, state };
 }
 
-/** A fake Jev: a scripted list of answer sets, with the last one repeating. */
+/** A fake model: a scripted list of answer sets, with the last one repeating. */
 /** The state a decision was asked about, as far as these tests read it. */
 interface SeenState {
   history?: Array<{ operation: string; target: string; page_changed: boolean; value?: string }>;
@@ -421,7 +421,7 @@ function fakeClient(script: Scripted[]): FakeClient {
       };
     },
     seen,
-    totals: { requests: 0, cost_usd: 0, input_tokens: 0, budget_usd: 1, resolved_model: "typesafe/jev-1.13" },
+    totals: { requests: 0, cost_usd: 0, input_tokens: 0, budget_usd: 1, resolved_model: "fixture-model" },
   };
 }
 
@@ -450,7 +450,7 @@ await check("a click then a confirmed DONE returns done with the steps taken", a
   eq(out.final_url, "https://app.test/inv/9", "final url");
   assert(
     (out.page_excerpt?.interactive?.length ?? 0) > 0,
-    "an excerpt of the final page is returned so Claude need not re-read it",
+    "an excerpt of the final page is returned so the caller need not re-read it",
   );
   assert(out.run_id, "a run id is returned");
 });
@@ -519,7 +519,7 @@ await check("a blocked domain sends nothing to the provider at all", async () =>
   const cfg = { ...CFG, blockedDomains: ["bank.test"] };
   const out = await navigate(browser.callTool, client, cfg, { tabId: 1, goal: "g", success_criteria: "s" });
   eq(out.status, "blocked", "status");
-  eq(client.seen.length, 0, "no Jev request was made");
+  eq(client.seen.length, 0, "no decision request was made");
 });
 
 await check("an allowlist permits its own subdomains and refuses everything else", async () => {
@@ -529,7 +529,7 @@ await check("an allowlist permits its own subdomains and refuses everything else
   eq(
     (await navigate(ok.callTool, okClient, cfg, { tabId: 1, goal: "g", success_criteria: "s" })).status,
     "blocked",
-    "reached the decision (BLOCKED came from Jev)",
+    "reached the decision (BLOCKED came from the model)",
   );
   eq(okClient.seen.length, 1, "subdomain was allowed through");
 
@@ -807,7 +807,7 @@ await check("a covered target is handed back, not retried", async () => {
   eq(acts, 1, "one attempt only");
 });
 
-await check("jev_decide returns a short distribution in one id space", async () => {
+await check("decideOnce returns a short distribution in one id space", async () => {
   // It used to return ~240 entries of almost entirely zero, keyed eN while
   // target_ref was ref_N — so the two halves of the same answer could not be
   // lined up.
@@ -979,7 +979,7 @@ await check("max_steps is honoured and cannot be raised past the config cap", as
     { ...CFG, maxSteps: 2 },
     { tabId: 1, goal: "g", success_criteria: "s", max_steps: 999 },
   );
-  assert(out2.status === "blocked", "the caller cannot raise the ceiling");
+  assert(out2.status === "blocked", "The caller cannot raise the ceiling");
 });
 
 await check("a DONE the page does not support keeps going instead of being believed", async () => {
@@ -1019,7 +1019,7 @@ await check("the success check ends the run in the same request that spots it", 
   });
   eq(out.status, "done", `reason: ${out.reason}`);
   eq(out.steps!.length, 1, "one real action, no DONE step");
-  eq(client.seen.length, 2, "two Jev requests: the action and the one that saw completion");
+  eq(client.seen.length, 2, "two decision requests: the action and the one that saw completion");
 });
 
 await check("a goal already met on arrival finishes without touching the page", async () => {
@@ -1312,7 +1312,7 @@ await check("no final_check means no extra request", async () => {
   eq(client.seen.length, 1, "opt-in, so nothing extra is spent");
 });
 
-await check("usage splits Jev time from browser time", async () => {
+await check("usage splits decision time from browser time", async () => {
   const browser = fakeBrowser({ rows: [row({ ref: "ref_1", role: "button", name: "Go" })] });
   const client = fakeClient([{ operation: choice("BLOCKED", 0.9), sensitive: noul(0), satisfied: notYet }]);
   const out = await navigate(browser.callTool, client, CFG, { tabId: 1, goal: "g", success_criteria: "s" });
@@ -1320,7 +1320,7 @@ await check("usage splits Jev time from browser time", async () => {
   assert(typeof out.usage!.browser_ms === "number", "browser_ms present");
 });
 
-await check("start_url navigates before the first decision, and only Claude can", async () => {
+await check("start_url navigates before the first decision, and only the caller can", async () => {
   const browser = fakeBrowser({ rows: [row({ ref: "ref_1", role: "button", name: "Go" })] });
   const client = fakeClient([{ operation: choice("BLOCKED", 0.9), sensitive: noul(0), satisfied: notYet }]);
   await navigate(browser.callTool, client, CFG, {
@@ -1346,7 +1346,7 @@ await check("a browser error stops the run instead of deciding on a blank page",
   eq(client.seen.length, 0, "no decision was attempted");
 });
 
-await check("jev_decide proposes without acting", async () => {
+await check("decideOnce proposes without acting", async () => {
   const browser = fakeBrowser({ rows: [row({ ref: "ref_1", role: "button", name: "Search" })] });
   const client = fakeClient([
     { operation: choice("CLICK", 0.9), click_target: choice("e1", 0.88), sensitive: noul(0.02), satisfied: notYet },
@@ -1359,7 +1359,7 @@ await check("jev_decide proposes without acting", async () => {
   assert(!browser.calls.some((c) => c.name === "computer" || c.name === "form_input"), "nothing was executed");
 });
 
-// --- staying with Jev: demotion, recovery, skipping ---------------------------
+// --- staying with the model: demotion, recovery, skipping ---------------------------
 
 await check("TYPE_AND_SUBMIT on a combobox is demoted to TYPE_TEXT, not handed back", async () => {
   // The audited 8-leg chain died on its last leg exactly here: typing into a
@@ -1380,7 +1380,7 @@ await check("TYPE_AND_SUBMIT on a combobox is demoted to TYPE_TEXT, not handed b
   const v = validate(answers, map, CFG, { allowSensitive: false, values: { tag: "mobile edit" } });
   assert(v.ok, `should pass: ${v.reason}`);
   eq(v.operation, "TYPE_TEXT", "demoted operation");
-  eq(v.demotedFrom, "TYPE_AND_SUBMIT", "records what Jev asked for");
+  eq(v.demotedFrom, "TYPE_AND_SUBMIT", "records what the model asked for");
   assert(Math.abs(v.confidence - 0.9) < 1e-9, `mass of both operations counts: ${v.confidence}`);
 });
 
@@ -1598,7 +1598,7 @@ await check("urlContradicts checks key=value criteria against the real URL", asy
     urlContradicts("The URL contains action=info", "https://w.test/?action=history")?.includes("action=history"),
     "wrong value is a contradiction",
   );
-  eq(urlContradicts("The revision history view is open", "https://w.test/"), null, "prose criteria are left to Jev");
+  eq(urlContradicts("The revision history view is open", "https://w.test/"), null, "prose criteria are left to the model");
   eq(
     urlContradicts("a=b is selected in the form", "https://w.test/"),
     null,
@@ -1607,7 +1607,7 @@ await check("urlContradicts checks key=value criteria against the real URL", asy
 });
 
 await check("a satisfied answer the URL contradicts does not finish the leg", async () => {
-  // Real case: Jev said the tag filter was applied on a URL with no tagfilter,
+  // Real case: the model said the tag filter was applied on a URL with no tagfilter,
   // and the leg ended without clicking Show revisions.
   const browser = fakeBrowser({
     url: "https://w.test/index.php?title=N&action=history",
@@ -1668,10 +1668,10 @@ await check("a carried 'next leg already satisfied' the URL contradicts is not t
   eq(out.subgoals![1].steps.length, 1, "the second leg clicked rather than finishing on arrival");
 });
 
-// --- hand-backs Claude can act on, defaults, questions, history -------------
+// --- hand-backs the caller can act on, defaults, questions, history -------------
 
 // An audited admin form: Save stays disabled until Category and Format are
-// chosen, and the plan Claude wrote did not know that.
+// chosen, and the plan the caller wrote did not know that.
 const productForm = () => [
   row({ ref: "ref_1", role: "button", name: "New product" }),
   row({ ref: "ref_2", role: "textbox", name: "Name", type: "text", value: "Test product" }),
@@ -1680,7 +1680,7 @@ const productForm = () => [
   row({ ref: "ref_5", role: "button", name: "Save", disabled: true }),
 ];
 
-await check("a disabled Save is shown to Jev but never offered as a target", async () => {
+await check("a disabled Save is shown to the model but never offered as a target", async () => {
   const browser = fakeBrowser({ rows: productForm() });
   const client = fakeClient([{ operation: choice("BLOCKED", 0.9), sensitive: noul(0), satisfied: notYet }]);
   await navigate(browser.callTool, client, CFG, {
@@ -1768,7 +1768,7 @@ await check("fill_defaults picks the first real option for a select given no val
   const act = browser.calls.find((c) => c.name === "browser_act");
   eq(act?.args.value, "soap", "the first real option, not the placeholder");
   eq(out.steps![0].defaulted_value, "soap", "the step says the value was a default");
-  assert(client.seen[0].state.defaults, "Jev is told any option will do");
+  assert(client.seen[0].state.defaults, "The model is told any option will do");
 });
 
 await check("without fill_defaults the same select still needs a value", async () => {
@@ -1821,7 +1821,7 @@ await check("questions are answered with final_check in one extra request", asyn
   eq(out.answers?.disabled?.yes, 0.93, "the compacted answer");
   assert(
     client.seen[1].state.elements?.some((e) => e.includes("checked=false")),
-    "the switch state is in front of Jev",
+    "the switch state is in front of the model",
   );
 });
 
@@ -1851,7 +1851,7 @@ await check("malformed questions are refused before the browser is touched", asy
   for (const questions of [
     [{ key: "verified", type: "yes_no", question: "clashes with final_check" }],
     [{ key: "pick", type: "choice", question: "one option only", options: { a: "A" } }],
-  ] as ClaudeQuestion[][]) {
+  ] as PageQuestion[][]) {
     const out = await navigate(browser.callTool, client, CFG, {
       tabId: 1,
       goal: "g",
@@ -1862,10 +1862,10 @@ await check("malformed questions are refused before the browser is touched", asy
     eq(out.status, "error", `refused: ${JSON.stringify(questions)}`);
   }
   eq(browser.calls.length, 0, "no navigate, no snapshot");
-  eq(client.seen.length, 0, "no Jev request");
+  eq(client.seen.length, 0, "no decision request");
 });
 
-await check("Jev sees what it already did in this leg", async () => {
+await check("The model sees what it already did in this leg", async () => {
   const browser = fakeBrowser({
     rows: [row({ ref: "ref_1", role: "button", name: "New product" })],
     onClick: (s) => {
@@ -1958,7 +1958,7 @@ await check("a WAIT never runs past the call's time budget", async () => {
   assert(Number(wait?.args.timeoutMs) <= 2000, `bounded by what is left: ${JSON.stringify(wait?.args)}`);
 });
 
-await check("a value is not typed into a field whose name does not match, unless Jev is sure", async () => {
+await check("a value is not typed into a field whose name does not match, unless the model is sure", async () => {
   // An optional leg asked to type into a comment box, on a page without one,
   // typed into an unrelated field at 0.65.
   const typeInto = (name: string, conf: number, key = "Add a comment") =>
