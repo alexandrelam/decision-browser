@@ -2,6 +2,12 @@
 
 Give a decision model a browser goal or a JSON plan. The runner drives a named agent-browser session through the native CLI. Jev via OpenRouter is the default. No MCP server or Chrome extension is required.
 
+## Agent skill
+
+The [decision-browser skill](skills/decision-browser/SKILL.md) teaches a parent agent to write a plan, verify each outcome and resume in the same agent-browser session after a blocker. To use it directly, ask the agent to read the skill file from this checkout. If your client supports skill installation, install the entire `skills/decision-browser` folder and keep the CLI checkout available.
+
+> Use $decision-browser to find North Wind in the public library catalog, check availability and report the author. Stop before placing a hold.
+
 ## Try it
 
 Use Node 22.13+ and npm. From this folder, install dependencies with `npm ci`. Keep optional dependencies enabled for the platform binary. If Chrome is missing, run `npx agent-browser install`.

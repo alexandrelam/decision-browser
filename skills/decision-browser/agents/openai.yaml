@@ -1,0 +1,4 @@
+interface:
+  display_name: "Decision Browser"
+  short_description: "Delegate browser tasks and resume after a handoff"
+  default_prompt: "Use $decision-browser to run a browser workflow and verify the result."
