@@ -93,7 +93,7 @@ test("validate subgoals and reject accidental sensitive overrides", () => {
 import { provider } from "../provider.ts";
 test("legacy credentials still select the OpenRouter default", async () => {
   const { cfg } = await provider({}, { JEV_OPENROUTER_API_KEY: "test" });
-  assert.equal(cfg.model, "~typesafe/jev-latest");
+  assert.equal(cfg.model, "typesafe/jev-1.16");
   assert.equal(cfg.baseUrl, "https://openrouter.ai/api/alpha");
   assert.equal(cfg.apiKey, "test");
 });

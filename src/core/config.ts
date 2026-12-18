@@ -18,10 +18,8 @@ const DEFAULTS: {
 } = {
   provider: "openrouter",
   openrouter_base_url: "https://openrouter.ai/api/alpha",
-  // ~typesafe/jev-latest tracks the newest release and can move under us; the
-  // resolved id is written into every run trace so a silent bump is visible
-  // after the fact. Pin a versioned model ID for repeatable runs.
-  model: "~typesafe/jev-latest",
+  // Pin the release so new Jev versions don't silently change navigation behavior.
+  model: "typesafe/jev-1.16",
   max_steps: 20,
   max_ms: 60_000,
   min_confidence: 0.6,
