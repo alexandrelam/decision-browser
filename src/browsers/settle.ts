@@ -16,7 +16,7 @@ export function settleExpression(kind: string, timeout: number, priorUrl: string
         (hash(document.body?.innerText.slice(0,2000)||"")!==${fingerprint(priorText.slice(0, 2000))} || now-start>650)
         : ${kind === "change" || kind === "combobox"} ? mutations>0 || (document.readyState==="complete" && now-start>=150 && !document.querySelector('[aria-busy="true"],progress:not([value])')) : true;
       if(now-start>=${duration} || (landed && document.readyState!=="loading" && now-changed>=${kind === "quiet" ? 180 : navigates ? 140 : 75})){
-        clearInterval(interval);observer.disconnect();resolve(true);
+        clearInterval(interval);observer.disconnect();resolve(Math.round(now-start));
       }
     },35);
  })`;

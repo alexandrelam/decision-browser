@@ -16,11 +16,11 @@ description: Use decision-browser to delegate multi-step browser tasks to a deci
 
 ## Run and verify
 
-Run from the checkout containing `src/cli.ts`. Preserve the configured provider. See [commands](references/commands.md) for setup, session handling and output modes.
+Prefer the trusted `decision-browser` executable or a current `node dist/cli.js` build for repeated runs. Otherwise use the source command below from the checkout containing `src/cli.ts`. Preserve the configured provider. See [commands](references/commands.md) for setup, session handling and output modes.
 
 - Use `--goal` and `--success` for a simple outcome. Use `--plan-json` for short public plans. Keep reusable plans in a file outside version control.
 - For [forms, assertions and typed questions](references/planning.md), prefer exact labels and observable checks. Name the role and location of ambiguous controls. Verify a fill before advancing when the value matters. Keep the default `min_confidence` of 0.6 unless the trade-off is intentional.
-- See [examples](references/examples.md) for multi-page research, visual checks and recovery. Use `--brief` for compact step timings. Use full JSON for detailed diagnosis, usage and evidence coverage.
+- See [examples](references/examples.md) for multi-page research, visual checks and recovery. Use `--compact` for detailed results without repeated steps, or `--brief` for short step timings and previews. Keep captures together across retries with `--capture-dir PATH`.
 
 ```sh
 node --disable-warning=ExperimentalWarning --experimental-strip-types src/cli.ts --plan plan.json

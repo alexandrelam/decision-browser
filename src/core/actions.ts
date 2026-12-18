@@ -153,7 +153,7 @@ export function isCompatible(operation: string, row: Row | null | undefined): bo
       // menu, not to a form: typing "mobile edit" into a tag filter and
       // submitting blind landed on a revision diff page. Those need TYPE_TEXT,
       // then a decision that picks from the list that opens.
-      if (role === "combobox") return false;
+      if (role === "combobox" || row.multiline) return false;
       return TEXT_ROLES.has(role) || Boolean(row.type);
     case "PRESS_ENTER":
       return TEXT_ROLES.has(role) || Boolean(row.type);
@@ -226,7 +226,7 @@ export function availableOperations(rows: Iterable<Row>, scroll: ScrollState | n
     if (isCompatible("TYPE_TEXT", r)) {
       ops.add("TYPE_TEXT");
       ops.add("PRESS_ENTER");
-      ops.add("TYPE_AND_SUBMIT");
+      if (!r.multiline) ops.add("TYPE_AND_SUBMIT");
     }
     if (isCompatible("SELECT", r)) ops.add("SELECT");
   }

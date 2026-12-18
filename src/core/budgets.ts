@@ -33,7 +33,14 @@ export function boundedRun(tool: CallTool, provider: DecisionClient, ms: number)
   const call: CallTool = async (name, args) => {
     const start = Date.now();
     try {
-      return await bounded(() => tool(name, args));
+      const result = await bounded(() => tool(name, args));
+      // A settle probe can share its CLI process with the next snapshot.
+      if (name === "browser_settle" && typeof result === "object" && result.snapshot_ms) {
+        const read = Math.min(Date.now() - start, result.snapshot_ms);
+        browserMs += read;
+        settleMs -= read;
+      }
+      return result;
     } catch (e) {
       return "Error: " + (e as Error).message;
     } finally {

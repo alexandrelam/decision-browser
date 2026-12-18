@@ -2,6 +2,8 @@
 
 Run commands from the checkout with Node 22.13 or newer. For a fresh install use `npm ci` with optional dependencies enabled. If Chrome is missing, use `npx agent-browser install`. Run `npm run demo` to check the local browser and a deterministic fixture without credentials.
 
+For repeated calls use a current build. From the checkout, `npm run build` produces `node dist/cli.js`. Rebuild after pulling changes. If linked, use `decision-browser` from any working directory instead of the Node command. Check relative plan, adapter and output paths when changing directories.
+
 Use the project's installed agent-browser version. The runner takes a session name of 1–48 letters, digits, underscores or hyphens. Omit `--session` to reuse the persistent sandbox. Direct agent-browser commands must specify `--session decision-browser` for this sandbox. Choose a different name for a disposable session or attachment. Avoid parallel writers to one session.
 
 ## Single goal on a public page
@@ -13,6 +15,8 @@ node --experimental-strip-types src/cli.ts --url https://example.com --goal "Che
 ## Plan and output options
 
 Use `--plan-json '{"goal":"Open the catalog"}'` in a POSIX shell for a short public task on the current page. Shell history and process listings can expose arguments. Prefer a plan file for reusable workflows or when quoting is awkward.
+
+Use `--compact` to keep usage, answers and full steps without duplicating them. Each leg's `step_indices` points to the global step numbers. Use `--decide --brief` to preview one action and its target distribution. On uncertain successful actions, review any runner-up targets before relying on the result. Add `--capture-dir PATH` to the initial and resumed commands to collect requested captures together. Repeated names get numeric suffixes. Keep the folder private.
 
 Add `--brief` to see one line per action inside JSON, plus status, answers, alternatives and named capture paths. Omit it for detailed step objects, budget usage, page excerpts, blockers and remaining legs. Avoid rerunning actions just to get a more verbose report. The optional Node flag `--disable-warning=ExperimentalWarning` keeps provider notices and errors visible.
 

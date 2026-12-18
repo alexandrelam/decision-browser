@@ -317,3 +317,45 @@ test("the browser probe distinguishes login gates from optional sign-in links", 
   assert.equal(check("Welcome", ["input[type=email]"], "/signin"), true);
   assert.equal(check("Sign in to continue", []), true);
 });
+
+test("batched settle reads are single-use and never replace pre-action validation", async () => {
+  const batches: string[][] = [];
+  const call = browser(async (commands) => {
+    batches.push(commands.map((c) => c[0]));
+    if (commands[0][0] === "click") return [];
+    const data = [
+      { snapshot: '- button "Go" [ref=e1]', refs: { e1: { role: "button", name: "Go" } } },
+      { result: { url: "https://example.org", text: "A", selects: [] } },
+    ];
+    return commands.length === 3 ? [{ result: 1 }, ...data] : data;
+  });
+  await call("browser_settle", { expect: "dom", readNext: true });
+  await call("browser_snapshot", {});
+  assert.equal(
+    await call("browser_act", { operation: "CLICK", ref: "e1", expect: { role: "button", name: "Go" } }),
+    "ok",
+  );
+  assert.deepEqual(batches, [["eval", "snapshot", "eval"], ["snapshot", "eval"], ["click"]]);
+});
+test("named captures recheck redirects and manual login before writing", async () => {
+  for (const next of ["https://other.example/", { login: { url: "https://example.org/login", headless: true } }]) {
+    let shots = 0;
+    const call = browser(
+      async (commands) => {
+        if (commands[0][0] === "snapshot")
+          return [{ snapshot: "" }, { result: { url: "https://example.org/", text: "", selects: [] } }];
+        if (commands[0][0] === "screenshot") shots++;
+        return [{ result: next }];
+      },
+      { dir: "unused", automatic: false, allowed: () => true },
+      true,
+    );
+    await call("browser_snapshot", {});
+    assert.match(
+      String(await call("browser_capture", { name: "check", url: "https://example.org/", index: 1 })),
+      /^Error:/,
+    );
+    assert.equal(shots, 0);
+    assert.equal(!!call.login(), typeof next === "object");
+  }
+});

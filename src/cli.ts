@@ -1,14 +1,29 @@
+#!/usr/bin/env node
 import { parseArgs } from "node:util";
 import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import { domainAllowed } from "./core/verification.ts";
 import { resolve } from "node:path";
 import { sandboxConnection, showLogin } from "./browsers/sandbox.ts";
 import { browser, transport } from "./browser.ts";
-import { navigate, decideOnce } from "./core/navigator.ts";
+import { navigate, decideOnce, type DecideOnceResult } from "./core/navigator.ts";
 import { planSchema } from "./core/tools.ts";
 import { provider } from "./provider.ts";
 
+function briefDecision(r: DecideOnceResult) {
+  const { status, operation, target_ref, target_label, confidence, reason, decision_ms } = r;
+  return {
+    status,
+    operation,
+    target_ref,
+    target_label,
+    confidence,
+    reason,
+    decision_ms,
+    targets: r.probabilities?.target,
+  };
+}
 async function main() {
+  const startup_ms = Math.round(performance.now());
   const { values: v } = parseArgs({
     options: {
       "extraction-model": { type: "string" },
@@ -21,6 +36,9 @@ async function main() {
       plan: { type: "string" },
       "plan-json": { type: "string" },
       brief: { type: "boolean" },
+      compact: { type: "boolean" },
+      quiet: { type: "boolean" },
+      "capture-dir": { type: "string" },
       resume: { type: "string" },
       "skip-current": { type: "boolean" },
       goal: { type: "string" },
@@ -35,12 +53,15 @@ async function main() {
     },
   });
   if (v.help)
-    return console.log(`node --experimental-strip-types src/cli.ts [--session NAME] [--url URL] (--plan FILE | --goal TEXT [--success TEXT])
+    return console.log(`decision-browser [--session NAME] [--url URL] (--plan FILE | --goal TEXT [--success TEXT])
   --session NAME  reuse a named agent-browser session or create one (default persistent profile when omitted)
   --plan-json JSON  pass a plan inline instead of --plan FILE
   --resume N  continue original plan at subgoal N (1-based), without opening start_url
   --skip-current  with --resume, skip the manually completed subgoal
-  --brief  print compact JSON with one timed line per step
+  --brief  short navigation steps or compact decision preview
+  --compact  retain full navigation details with step indices per subgoal
+  --capture-dir PATH  save requested screenshots together without overwriting existing names
+  --quiet  suppress only the provider privacy notice
   --cdp PORT_OR_URL | --auto-connect   attach to a running browser (pins tab)
   --pin-tab  fail if the bound tab disappears
   --model ID  select a decision model (default OpenRouter Jev)
@@ -51,6 +72,7 @@ async function main() {
   --trace   save detailed navigation traces under .traces/
   --screenshots  save initial and post-action viewport PNGs under .traces/
   --close   close the named browser session and exit`);
+  if (v.compact && (v.brief || v.decide)) throw Error("--compact requires full navigation output");
   const attached = Boolean(v.cdp || v["auto-connect"]);
   if (v.screenshots && (v.close || v.decide)) throw Error("--screenshots requires a navigation run");
   if (attached && v.close) throw Error("Use agent-browser tab close with the dedicated tab ID for attached sessions");
@@ -87,14 +109,18 @@ async function main() {
     throw Error("Provide --goal or --plan. See --help.");
 
   args.explore = "never";
+  const setup = performance.now();
   const { cfg, client } = await provider(v);
+  const provider_setup_ms = Math.round(performance.now() - setup);
   cfg.tracesDir = v.trace ? resolve(".traces") : "";
   let capture;
   if (v.screenshots || args.subgoals?.some((s) => s.capture)) {
-    mkdirSync(".traces", { recursive: true });
+    const folder = resolve(v["capture-dir"] || ".traces");
+    mkdirSync(folder, { recursive: true });
     capture = {
       automatic: !!v.screenshots,
-      dir: mkdtempSync(resolve(".traces", "screenshots-")),
+      shared: !!v["capture-dir"],
+      dir: v["capture-dir"] ? folder : mkdtempSync(resolve(folder, "screenshots-")),
       allowed: (url: string) => domainAllowed(url, cfg),
     };
   }
@@ -112,6 +138,7 @@ async function main() {
   if (v.decide) {
     if (!args.goal || args.start_url) throw Error("--decide needs a single goal on an already open page");
   }
+  const ready_ms = Math.round(performance.now());
   const result = v.decide
     ? await decideOnce(call, client, cfg, {
         ...args,
@@ -119,29 +146,48 @@ async function main() {
         success_criteria: args.success_criteria || args.goal!,
       })
     : await navigate(call, client, cfg, { ...args, subgoalOffset });
+  if (result.usage && typeof result.usage === "object")
+    Object.assign(result.usage, { startup_ms, provider_setup_ms, ready_ms, total_ms: Math.round(performance.now()) });
   const output =
-    v.brief && "steps" in result
-      ? {
-          status: result.status,
-          reason: result.reason,
-          final_url: result.final_url,
-          steps: result.steps?.map((s) =>
-            [s.operation, s.target_label, "p=" + s.confidence, s.ms + "ms"].filter(Boolean).join(" "),
-          ),
-          subgoals: result.subgoals?.map(({ i, status, alternatives, screenshot, answers, reason, answers_note }) => ({
-            i,
-            status,
-            alternatives,
-            screenshot,
-            answers,
-            reason: reason ?? undefined,
-            answers_note,
-          })),
-          answers: result.answers,
-          answers_note: result.answers_note,
-          run_id: result.run_id,
-        }
-      : result;
+    v.brief && v.decide
+      ? briefDecision(result as DecideOnceResult)
+      : v.brief && "steps" in result
+        ? {
+            status: result.status,
+            reason: result.reason,
+            final_url: result.final_url,
+            steps: result.steps?.map((s) =>
+              [
+                s.operation,
+                s.target_label,
+                "p=" + s.confidence,
+                s.alternatives?.length ? "(alt " + s.alternatives[0].label + " " + s.alternatives[0].p + ")" : "",
+                s.ms + "ms",
+              ]
+                .filter(Boolean)
+                .join(" "),
+            ),
+            subgoals: result.subgoals?.map(
+              ({ i, status, alternatives, screenshot, answers, reason, answers_note }) => ({
+                i,
+                status,
+                alternatives,
+                screenshot,
+                answers,
+                reason: reason ?? undefined,
+                answers_note,
+              }),
+            ),
+            answers: result.answers,
+            answers_note: result.answers_note,
+            run_id: result.run_id,
+          }
+        : v.compact && "subgoals" in result
+          ? {
+              ...result,
+              subgoals: result.subgoals?.map(({ steps, ...leg }) => ({ ...leg, step_indices: steps.map((s) => s.i) })),
+            }
+          : result;
   const login = call.login();
   if (login) {
     const handoff = await showLogin(
@@ -166,7 +212,7 @@ async function main() {
     process.exitCode = 2;
     return;
   }
-  if (v.decide) return console.log(JSON.stringify(result, null, 2));
+  if (v.decide) return console.log(JSON.stringify(output, null, 2));
 
   console.log(JSON.stringify(v.screenshots ? { ...output, screenshots: call.screenshots } : output, null, 2));
   if (result.status !== "done") process.exitCode = result.status === "error" ? 1 : 2;

@@ -167,7 +167,7 @@ export type ClientConfig = Pick<
 
 export function createClient(
   cfg: ClientConfig,
-  { fetchImpl = globalThis.fetch, adapter }: { fetchImpl?: FetchLike; adapter?: Adapter } = {},
+  { fetchImpl = globalThis.fetch, adapter, quiet }: { fetchImpl?: FetchLike; adapter?: Adapter; quiet?: boolean } = {},
 ): DecisionClient {
   let resolvedExtraction: string | undefined;
   const state = { spentUsd: 0, requests: 0, inputTokens: 0, resolvedModel: null as string | null };
@@ -205,7 +205,7 @@ export function createClient(
    * @returns {{answers, usage, model, ms, raw}}
    */
   const decide: Decide = async (stateArg: unknown, questions: DecisionQuestions, { signal } = {}) => {
-    warnPrivacyOnce(cfg);
+    if (!quiet) warnPrivacyOnce(cfg);
     if (cfg.budgetUsd > 0 && state.spentUsd >= cfg.budgetUsd) {
       throw new BudgetExceeded(state.spentUsd, cfg.budgetUsd);
     }

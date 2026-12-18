@@ -12,6 +12,7 @@ export interface ContentBlock {
 
 /** An MCP CallToolResult, as far as this code reads it. */
 export interface ToolResult {
+  snapshot_ms?: number;
   content?: ContentBlock[] | undefined;
   isError?: boolean | undefined;
 }

@@ -2108,6 +2108,33 @@ await check("assertion mismatch includes expected and actual URL", async () => {
   });
   assert(out.reason?.includes("/books") && out.reason.includes(browser.state.url), "URL mismatch");
 });
+await check("successful uncertain clicks include only runner-up targets", async () => {
+  const browser = fakeBrowser({
+    rows: [
+      row({ ref: "ref_1", role: "button", name: "Books" }),
+      row({ ref: "ref_2", role: "button", name: "Authors" }),
+    ],
+    onClick: (s) => {
+      s.url = "https://app.test/books";
+    },
+  });
+  const client = fakeClient([
+    {
+      operation: choice("CLICK", 1),
+      click_target: choice("e1", 0.81, { e1: 0.81, e2: 0.19 }),
+      sensitive: noul(0),
+      satisfied: notYet,
+    },
+  ]);
+  const out = await navigate(browser.callTool, client, CFG, {
+    goal: "Books",
+    tabId: 1,
+    assertions: [{ type: "url_ends_with", value: "/books" }],
+  });
+  eq(out.status, "done", "completed");
+  eq(out.steps?.[0].alternatives?.length, 1, "only the other button");
+  eq(out.steps?.[0].alternatives?.[0].ref, "ref_2", "mapped to browser ref");
+});
 const failed = results.filter((r) => !r.ok);
 console.log(
   `\n${results.length - failed.length}/${results.length} passed` +

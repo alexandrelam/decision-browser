@@ -6,6 +6,10 @@
 
 Use Node 22.13+ and npm. From the repository root, install dependencies with `npm ci`. Keep optional dependencies enabled for the platform binary. If Chrome is missing, run `npx agent-browser install`.
 
+### Compiled command
+
+Run `npm run build` once after installation and after source changes. The command `node dist/cli.js` uses compiled JavaScript. Optionally run `npm link` from this checkout to expose `decision-browser` on your PATH. Keep the checkout and its dependencies in place. The package is private. All examples using `node --experimental-strip-types src/cli.ts` also work with the compiled command. Relative paths resolve from your working directory.
+
 - `npm test` runs the navigator and adapter tests without a browser or key.
 - `npm run smoke` uses a local fixture and real browser without a key.
 - `npm run live` runs [this two-leg plan](../examples/plan.json) against that fixture through OpenRouter. It checks the final URL, sets a $0.02 decision budget and closes its isolated session.
@@ -99,6 +103,10 @@ Read JSON on stdout and diagnostics on stderr. Navigation exits 0 for done, 2 fo
 
 ## Fast feedback and recovery
 
+Use `--decide --brief` for a proposal with target probabilities and timing. For navigation, `--compact` keeps the full top-level steps and replaces each leg's repeated steps with `step_indices` referencing the global 1-based action numbers. Default JSON stays compatible. Choose either compact or brief. Successful actions below 0.9 confidence can include up to two alternative targets when probabilities are available. Brief mode shows the first. These are review hints, never authorization to replay an action. The probability of a target is distinct from the probability of an operation.
+
+Use `--quiet` to suppress the provider notice only. Page content still goes to the configured provider and errors still reach stderr.
+
 Use `--brief` for compact JSON with one timed line per executed step. Timings include the decision, action and subsequent settling and observation on successful steps. Full JSON includes usage totals. Use `--plan-json` instead of a file for short public plans. Inline arguments can appear in process listings and shell history.
 
 ```sh
@@ -113,6 +121,10 @@ A model WAIT or uncertain DONE gets a short probe capped at 350 ms of browser-si
 For duplicate names specify the role and location, such as the Collections link in the navigation. A close split between same-name click targets can stop the run even above `min_confidence`. Inspect `subgoals[i].alternatives` for target refs, scopes and probabilities when the provider supplies them. Confirm the page is unchanged before acting. Avoid lowering confidence to force an ambiguous action.
 
 ## Capture screenshots
+
+Use `--capture-dir PATH` on the original and resumed runs to group named and automatic screenshots in one private folder. The CLI creates it as needed and appends numeric suffixes to avoid overwriting captures. This option only sets the destination. Request captures with a leg's `capture` or the run's `--screenshots`. The default remains a unique folder in `.traces/`.
+
+The first leg's viewport is applied before opening a starting URL. Later viewport changes invalidate the previous observation. A named capture checks the URL and, in the persistent sandbox, checks for a login gate again. Content can still change between verification and capture.
 
 To capture only verified screens, set `capture` on individual subgoals. Each path is returned in `subgoals[i].screenshot` under a unique run directory. Use an alphanumeric first character followed by letters, digits, underscores or hyphens (80 characters total). An explicit capture failure stops the plan. A viewport takes effect before the leg and persists until changed. Run `npm run smoke:form` to exercise this workflow in Chrome with a local adapter.
 
@@ -174,6 +186,22 @@ For a single goal or each individual subgoal, use `assertions` to define the com
 | `text_contains` | `value` occurs in the captured rendered text, up to 12,000 characters for a navigation snapshot |
 | `element_visible` | Exact `role` and accessible `name` in the interactive snapshot. Offscreen controls can be included |
 | `field_equals`, `checked` | Unique `role` and `name` with a string or boolean `value`, respectively |
+
+## Measure local performance
+
+Run `npm run benchmark:performance` for a three-trial comparison on a synthetic library page in an isolated browser. After building, invoke the benchmark directly for other combinations.
+
+```sh
+node --experimental-strip-types benchmarks/performance.ts --runs 10
+node --experimental-strip-types benchmarks/performance.ts --source --runs 10
+node --experimental-strip-types benchmarks/performance.ts --live --runs 3
+```
+
+The direct baseline batches known selectors. The fixture runs the decision loop with a deterministic local adapter. Only `--live` adds paid Jev 1.16 calls via OpenRouter, with a reported-spend limit of $0.01 per trial. Each trial starts from a blank page in a warm session. The timed task opens a delayed menu, enters multiline text, previews it and captures a mobile PNG. Independent checks verify the result, dialog state, viewport and PNG width. Untimed checks exercise preview, handoff, resume and filename collisions. Exit 2 flags failed trials.
+
+Compare pass counts before median and nearest-rank P95 times, which include failed trials. Small samples are noisy. Each row reports elapsed milliseconds, browser CLI invocations, model WAIT count and reported USD cost. Runner times include the child process. The direct baseline has no decision runner and no per-action validation. `outside` measures external elapsed time minus the navigation loop.
+
+Full and compact CLI JSON include `usage` timings. `startup_ms` measures Node startup through module loading, `provider_setup_ms` covers provider initialization, and `ready_ms` measures elapsed time through all setup. `wall_ms` covers navigation. `total_ms` runs from Node startup through completion of the decision or navigation call, excluding final output, login handoff and process shutdown. These numbers overlap. `cli_ms` and `slowest_cli_ms` measure browser batches including browser work. `capture_ms` includes successful captures. Add `--trace` for command names and durations in `usage.cli_batches`. Traces may contain sensitive observations.
 
 ## Benchmarks
 

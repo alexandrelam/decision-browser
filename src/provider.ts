@@ -2,7 +2,7 @@ import { pathToFileURL } from "node:url";
 import { configuredModel, resolveConfig } from "./core/config.ts";
 import { createClient, type Adapter } from "./core/client.ts";
 
-type Options = { model?: string; "extraction-model"?: string; endpoint?: string; adapter?: string };
+type Options = { quiet?: boolean; model?: string; "extraction-model"?: string; endpoint?: string; adapter?: string };
 
 export async function provider(options: Options, env = process.env) {
   const endpoint = options.endpoint ?? env.DECISION_BASE_URL;
@@ -38,5 +38,5 @@ export async function provider(options: Options, env = process.env) {
   const extractionModel = options["extraction-model"] || env.DECISION_EXTRACTION_MODEL;
   if (extractionModel) cfg.extractionModel = extractionModel;
   else if (!endpoint && !adapter && /^~?typesafe\/jev/.test(cfg.model)) cfg.extractionModel = "liquid/d1.2";
-  return { cfg, client: createClient(cfg, adapter ? { adapter } : {}) };
+  return { cfg, client: createClient(cfg, { adapter, quiet: options.quiet }) };
 }

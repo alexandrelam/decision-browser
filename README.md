@@ -38,6 +38,8 @@ npm run demo
 
 The demo opens a local library in Chrome, follows two links, and verifies that the final URL ends in `/book`. Look for `"status": "done"` in the output. It uses a [scripted decision adapter](examples/fixture.mjs) for this site, so you can try the full loop **without an API key**.
 
+For repeated runs, build once with `npm run build` and use `node dist/cli.js`. Optionally run `npm link` from this checkout to make `decision-browser` available on your PATH. Rebuild after updating the source. See [performance benchmarks](docs/cli.md#measure-local-performance) to compare the compiled CLI with direct browser commands.
+
 ### Run your first live goal
 
 Set `OPENROUTER_API_KEY` in your shell. Live runs send page observations to the provider and may incur charges. The default decision model is `typesafe/jev-1.16`. You can [switch models, connect a compatible endpoint, or write a local adapter](docs/cli.md#choose-a-decision-model).

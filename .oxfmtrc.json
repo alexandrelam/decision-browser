@@ -3,5 +3,5 @@
   "printWidth": 120,
   "endOfLine": "lf",
   "sortPackageJson": false,
-  "ignorePatterns": ["package-lock.json", "benchmarks/results/**", "**/*.md", "**/*.yaml"]
+  "ignorePatterns": ["package-lock.json", "dist/**", "benchmarks/results/**", "**/*.md", "**/*.yaml"]
 }

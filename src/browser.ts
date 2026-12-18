@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { openSync, closeSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { runSignal } from "./core/budgets.ts";
@@ -94,11 +95,23 @@ function pageDetails(limit: number) {
     .filter(visible)
     .at(-1);
   const root = modal ?? document.body;
+  // Track headings within their own landmark in document order. Portals do not
+  // inherit the last heading from the page behind them.
+  const headings = new WeakMap<Element, string>();
   const controls = Array.from(
-    document.querySelectorAll<HTMLElement>("input,textarea,button,a[href],[role=radio],[role=button],[role=link]"),
+    document.querySelectorAll<HTMLElement>(
+      "h1,h2,h3,h4,h5,h6,[role=heading],input,textarea,button,a[href],[role=radio],[role=button],[role=link],[role^=menuitem],[role=option],[role=tab],[role=treeitem]",
+    ),
   )
     .filter(visible)
-    .map((el) => {
+    .flatMap((el) => {
+      if (el.matches("h1,h2,h3,h4,h5,h6,[role=heading]")) {
+        const owner = el.parentElement?.closest(
+          "main,form,dialog,nav,aside,[role=main],[role=dialog],[role=alertdialog],[role=form],[role=tabpanel],[role=radiogroup],[role=menu],[role=listbox],[role=navigation]",
+        );
+        if (owner) headings.set(owner, (label(el) || el.innerText).replace(/\s+/g, " ").trim().slice(0, 200));
+        return [];
+      }
       const input = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement;
       const role =
         el.getAttribute("role") ||
@@ -118,14 +131,55 @@ function pageDetails(limit: number) {
         .replace(/\s+/g, " ")
         .trim();
       const scopes: string[] = [];
+      let localHeading = "";
       for (let a = el.parentElement; a && scopes.length < 2; a = a.parentElement) {
         const kind =
           a.getAttribute("role") ||
-          ({ nav: "navigation", main: "main", aside: "complementary", dialog: "dialog" } as Record<string, string>)[
-            a.localName
-          ];
-        if (["navigation", "main", "complementary", "dialog", "alertdialog", "radiogroup", "form"].includes(kind))
-          scopes.push([kind, label(a)].filter(Boolean).join(" "));
+          (
+            { nav: "navigation", main: "main", aside: "complementary", dialog: "dialog", form: "form" } as Record<
+              string,
+              string
+            >
+          )[a.localName];
+        if (
+          [
+            "navigation",
+            "main",
+            "complementary",
+            "dialog",
+            "alertdialog",
+            "radiogroup",
+            "form",
+            "menu",
+            "menubar",
+            "listbox",
+            "tablist",
+            "tabpanel",
+            "tree",
+            "treeitem",
+            "tooltip",
+          ].includes(kind)
+        ) {
+          if (
+            !scopes.length &&
+            ![
+              "menu",
+              "menubar",
+              "listbox",
+              "tablist",
+              "tree",
+              "treeitem",
+              "navigation",
+              "complementary",
+              "tooltip",
+            ].includes(kind)
+          ) {
+            localHeading = headings.get(a) ?? "";
+          }
+          const title = label(a).replace(/\s+/g, " ");
+          if (title.toLowerCase() === localHeading.toLowerCase()) localHeading = "";
+          scopes.push([kind, title].filter(Boolean).join(" "));
+        }
       }
       const field =
         input &&
@@ -134,7 +188,7 @@ function pageDetails(limit: number) {
       return {
         name,
         role,
-        scope: scopes.join(" / "),
+        scope: [...scopes, localHeading].filter(Boolean).join(" / "),
         ...(field
           ? {
               value: el.value,
@@ -187,6 +241,7 @@ export function rowsFrom(snapshot: Tree, meta: Meta) {
     seen.add(key);
   }
   let section = "";
+  let headingIndent = 0;
   const rows = [];
   for (const line of snapshot.snapshot.split("\n")) {
     const match = line.match(/\[([^\]]*\bref=(e\d+)[^\]]*)\]/);
@@ -197,7 +252,12 @@ export function rowsFrom(snapshot: Tree, meta: Meta) {
     if (!item) continue;
     const role = item.role;
     const name = (item.name ?? "").replace(/\s+/g, " ").trim();
-    if (role === "heading") section = name;
+    const indent = line.length - line.trimStart().length;
+    if (indent < headingIndent) section = "";
+    if (role === "heading") {
+      section = name;
+      headingIndent = indent;
+    }
     const info = indexed.get(role + "|" + name);
     const selects = role === "combobox" || role === "listbox" ? meta.selects.filter((s) => s.name.trim() === name) : [];
     const options = selects.length === 1 ? selects[0].options : undefined;
@@ -213,14 +273,14 @@ export function rowsFrom(snapshot: Tree, meta: Meta) {
       role,
       name,
       href,
-      section: [info?.scope, section].filter(Boolean).join(" / "),
+      section: info?.scope || (/^(menuitem.*|tab|option|treeitem)$/.test(role) ? "" : section),
       placeholder: info?.placeholder,
       multiline: info?.multiline,
       required: info?.required,
       valueKnown: info?.value !== undefined || !!options || !!value,
       options,
       value,
-      indent: line.length - line.trimStart().length,
+      indent,
       disabled: /\bdisabled\b/.test(flags),
       readonly: info?.readonly || /\breadonly\b/.test(flags),
       checked: /\bchecked\b/.test(flags) ? !flags.includes("checked=false") : undefined,
@@ -231,18 +291,49 @@ export function rowsFrom(snapshot: Tree, meta: Meta) {
   return rows;
 }
 
+// Reserve the filename atomically when multiple runs share a caller's directory.
+function capturePath(dir: string, stem: string, shared?: boolean) {
+  for (let suffix = 0; ; suffix++) {
+    const path = join(dir, stem + (suffix ? "-" + suffix : "") + ".png");
+    if (!shared) return path;
+    try {
+      closeSync(openSync(path, "wx", 0o600));
+      return path;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+    }
+  }
+}
+
 export function browser(
   execute: Batch,
-  capture?: { automatic?: boolean; dir: string; allowed: (url: string) => boolean },
+  capture?: { shared?: boolean; automatic?: boolean; dir: string; allowed: (url: string) => boolean },
   guardLogin = false,
 ) {
   let login: Login | undefined;
   const screenshots: { operation: string; url: string; path?: string; error?: string }[] = [];
   let pending = "initial";
-  const metrics = { cli_invocations: 0, snapshot_ms: 0, target_validation_ms: 0, action_ms: 0 };
+  const metrics = {
+    cli_batches: [] as { commands: string[]; ms: number }[],
+    cli_ms: 0,
+    slowest_cli_ms: 0,
+    capture_ms: 0,
+    cli_invocations: 0,
+    snapshot_ms: 0,
+    target_validation_ms: 0,
+    action_ms: 0,
+  };
   const batch: Batch = async (commands) => {
     metrics.cli_invocations++;
-    return execute(commands);
+    const start = Date.now();
+    try {
+      return await execute(commands);
+    } finally {
+      const ms = Date.now() - start;
+      metrics.cli_batches.push({ commands: commands.map((c) => c[0]), ms });
+      metrics.cli_ms += ms;
+      metrics.slowest_cli_ms = Math.max(ms, metrics.slowest_cli_ms);
+    }
   };
   async function act(commands: string[][]) {
     const start = Date.now();
@@ -252,11 +343,18 @@ export function browser(
       metrics.action_ms += Date.now() - start;
     }
   }
-  async function snapshot(limit = 4000) {
-    const [tree, evaluation] = (await batch([
+  let prefetched: Awaited<ReturnType<typeof snapshot>> | undefined;
+  async function snapshot(limit = 4000, settle?: string[]) {
+    const start = Date.now();
+    const results = await batch([
+      ...(settle ? [settle] : []),
       ["snapshot", "-i", "-u"],
       ["eval", metadata(limit, guardLogin)],
-    ])) as [Tree, { result: Meta }];
+    ]);
+    const [tree, evaluation] = results.slice(-2) as [Tree, { result: Meta }];
+    const elapsed = Date.now() - start;
+    const waited = settle ? Math.min(elapsed, Math.max(0, Number((results[0] as { result: number }).result) || 0)) : 0;
+    if (limit) metrics.snapshot_ms += elapsed - waited;
     const meta = evaluation.result;
     if (guardLogin && meta.login) {
       login = meta.login;
@@ -269,9 +367,15 @@ export function browser(
   let last: Awaited<ReturnType<typeof snapshot>> | undefined;
   const call: CallTool = async (name, args) => {
     try {
+      const ready = prefetched;
+      prefetched = undefined;
       if (login) return "Error: Manual login required";
       if (name === "navigate") {
-        await act([["open", String(args.url)]]);
+        const size = args.viewport as { width: number; height: number } | undefined;
+        await act([
+          ...(size ? [["set", "viewport", String(size.width), String(size.height)]] : []),
+          ["open", String(args.url)],
+        ]);
       } else if (name === "browser_viewport") {
         await batch([["set", "viewport", String(args.width), String(args.height)]]);
         last = undefined;
@@ -284,23 +388,43 @@ export function browser(
           !/^[a-zA-Z0-9_-]+$/.test(String(args.name))
         )
           throw Error("Capture unavailable");
-        const current = await snapshot(0);
-        if (current.url !== last.url) throw Error("Page changed before capture");
-        const path = join(capture.dir, "leg-" + Number(args.index) + "-" + args.name + ".png");
+        const start = Date.now();
+        // Recheck the live URL and login gate without rebuilding the accessibility tree.
+        const [evaluation] = (await batch([
+          [
+            "eval",
+            guardLogin
+              ? "(" +
+                loginGate.toString() +
+                ')() ? {login:{url:location.href,headless:navigator.userAgent.includes("HeadlessChrome")}} : location.href'
+              : "location.href",
+          ],
+        ])) as [{ result: string | { login: Login } }];
+        if (typeof evaluation.result !== "string") {
+          login = evaluation.result.login;
+          throw Error("Manual login required");
+        }
+        if (evaluation.result !== last.url) throw Error("Page changed before capture");
+        const path = capturePath(capture.dir, "leg-" + Number(args.index) + "-" + args.name, capture.shared);
         await batch([["screenshot", path, ...(args.full ? ["--full"] : [])]]);
+        metrics.capture_ms += Date.now() - start;
         return path;
       } else if (name === "browser_snapshot") {
-        const start = Date.now();
-        last = await snapshot(Number(args.text_chars) || 12000);
-        metrics.snapshot_ms += Date.now() - start;
+        last = ready && !args.text_chars ? ready : await snapshot(Number(args.text_chars) || 12000);
         // Capture once per action, never on pre-action checks or repeated question reads.
         if (capture && capture.automatic !== false && pending && capture.allowed(last.url)) {
           const operation = pending;
           pending = "";
           const url = last.url;
-          const path = join(capture.dir, String(screenshots.length + 1).padStart(3, "0") + "-" + operation + ".png");
           try {
+            const path = capturePath(
+              capture.dir,
+              String(screenshots.length + 1).padStart(3, "0") + "-" + operation,
+              capture.shared,
+            );
+            const start = Date.now();
             await batch([["screenshot", path]]);
+            metrics.capture_ms += Date.now() - start;
             screenshots.push({ operation, url, path });
           } catch {
             screenshots.push({ operation, url, error: "Screenshot failed" });
@@ -310,13 +434,17 @@ export function browser(
       } else if (name === "browser_settle") {
         const ms = Number(args.timeoutMs) || 500;
         if (args.expect === "wait") await sleep(ms, undefined, { signal: runSignal() });
-        else
-          await batch([
-            [
-              "eval",
-              settleExpression(String(args.expect), ms, String(args.fromUrl ?? last?.url ?? ""), last?.text ?? ""),
-            ],
-          ]);
+        else {
+          const command = [
+            "eval",
+            settleExpression(String(args.expect), ms, String(args.fromUrl ?? last?.url ?? ""), last?.text ?? ""),
+          ];
+          if (args.readNext) {
+            const start = metrics.snapshot_ms;
+            prefetched = await snapshot(12000, command);
+            return { snapshot_ms: metrics.snapshot_ms - start };
+          } else await batch([command]);
+        }
       } else if (name === "browser_act") {
         const op = args.operation;
         if (op === "SCROLL_DOWN" || op === "SCROLL_UP") {

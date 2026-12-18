@@ -7,7 +7,12 @@
   "engines": {
     "node": ">=22.13"
   },
+  "bin": {
+    "decision-browser": "dist/cli.js"
+  },
   "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "benchmark:performance": "npm run build && node --experimental-strip-types benchmarks/performance.ts",
     "prepare": "husky",
     "lint": "oxlint --deny-warnings src benchmarks examples",
     "lint:fix": "oxlint --fix --deny-warnings src benchmarks examples",

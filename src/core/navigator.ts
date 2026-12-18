@@ -155,6 +155,7 @@ interface Carry {
 }
 
 interface ActionStep {
+  alternatives?: ReturnType<typeof topTargets>;
   i: number;
   operation: string;
   target_ref: string | null;
@@ -559,7 +560,11 @@ async function runSubgoal(
   // domain refusal is a decision, not a failure, so it is never retried.
   const observeNow = async (): Promise<ObserveOutcome> => {
     let r = await observeOrFail(callTool, tabId, cfg);
-    for (let attempt = 0; attempt < 2 && r.failure && !r.obs; attempt++) {
+    for (
+      let attempt = 0;
+      attempt < 2 && r.failure && !r.obs && !r.failure.reason.includes("Manual login required");
+      attempt++
+    ) {
       await settle(callTool, tabId, { expect: "wait", timeoutMs: 200 * (attempt + 1) });
       r = await observeOrFail(callTool, tabId, cfg);
     }
@@ -599,13 +604,29 @@ async function runSubgoal(
     )
       return stop("done", null, { satisfied: 1 });
 
+    // Describe a verified mismatch without sending the expected field value.
+    const check = sub.assertions?.length === 1 ? sub.assertions[0] : undefined;
+    const field =
+      check?.type === "field_equals" &&
+      check.value &&
+      Object.hasOwn(values, check.name) &&
+      values[check.name] === check.value
+        ? obs.allRows.filter((r) => r.role === check.role && r.name === check.name)
+        : [];
+    const emptyField =
+      field.length === 1 &&
+      field[0].valueKnown &&
+      !field[0].value &&
+      !field[0].disabled &&
+      !field[0].readonly &&
+      /^(textbox|searchbox|textarea)$/.test(field[0].role);
     let short,
       request,
       answers,
       decisionMs = 0,
       verdict,
       inputTokens = 0;
-    const carried = carry && carry.obs === obs ? carry : null;
+    const carried = !emptyField && carry && carry.obs === obs ? carry : null;
     carry = null;
     // The next leg's questions ride along only once this leg has acted: they
     // double the target heads, and a leg is almost never finished before its
@@ -632,6 +653,20 @@ async function runSubgoal(
           { goal, successCriteria, values, fillDefaults, history: history.slice(-3) },
           ask,
         );
+        if (emptyField && short.rows.includes(field[0])) {
+          request.state.field_check = {
+            role: field[0].role,
+            name: field[0].name,
+            empty: true,
+            matches_supplied_value: false,
+          };
+          request.questions.operation.instructions =
+            "The named field is empty. If the goal is to fill this field, choose TYPE_TEXT with its supplied value. Do not submit or advance. " +
+            request.questions.operation.instructions;
+          request.questions.satisfied.instructions =
+            "The field is still empty and the required nonempty value has not been entered. " +
+            request.questions.satisfied.instructions;
+        }
         const res = await client.decide(request.state, request.questions);
         answers = res.answers;
         decisionMs = res.ms;
@@ -834,7 +869,15 @@ async function runSubgoal(
       continue;
     }
 
+    const head = targetHead(verdict.operation);
+    const alternatives =
+      head && target && target === verdict.row && verdict.confidence < 0.9
+        ? topTargets(answers[head]?.probabilities, request.idMap, 3)
+            .filter((a) => a.ref !== target.ref && a.label)
+            .slice(0, 2)
+        : [];
     steps.push({
+      ...(alternatives.length ? { alternatives } : {}),
       i: ++ctx.actionNo,
       operation: verdict.operation,
       target_ref: target?.ref ?? null,
@@ -910,6 +953,7 @@ async function runSubgoal(
       fromUrl: beforeUrl,
       ref: verdict.row?.ref,
       timeoutMs: expectsNavigation ? 850 : 350,
+      readNext: true,
     });
     let outcome = await observeNow();
     const rechecks = expectsNavigation ? 1 : 2;
@@ -1289,7 +1333,7 @@ export async function navigate(
   // max_ms and the spend cap bound the call as a whole.
   const maxSteps = Math.min(args.max_steps ?? cfg.maxSteps, cfg.maxSteps);
   const maxMs = args.max_ms ?? cfg.maxMs;
-  const metrics = (callTool as CallTool & { metrics?: Record<string, number> }).metrics;
+  const metrics = (callTool as CallTool & { metrics?: Record<string, unknown> }).metrics;
   const budget = boundedRun(callTool, client, maxMs);
   callTool = budget.call;
   client = budget.client;
@@ -1352,6 +1396,7 @@ export async function navigate(
       recovery_count: legs.reduce((n, leg) => n + (leg.recovered?.length ?? 0), 0),
       wall_ms: Date.now() - startedAt,
     };
+    if (!cfg.tracesDir) delete usage.cli_batches;
     const out: NavigateResult = {
       status,
       steps: allSteps,
@@ -1398,14 +1443,18 @@ export async function navigate(
     return finish();
   }
   if (startUrl) {
-    const res = await callTool("navigate", { url: startUrl, tabId });
+    const res = await callTool("navigate", {
+      url: startUrl,
+      tabId,
+      ...(subgoals[0]?.viewport ? { viewport: subgoals[0].viewport } : {}),
+    });
     if (isToolError(res)) {
       status = "blocked";
       reason = resultText(res);
       return finish();
     }
     // Let the initial document settle before its first observation.
-    await callTool("browser_settle", { tabId, expect: "quiet" });
+    await callTool("browser_settle", { tabId, expect: "quiet", readNext: !!subgoals.length });
   }
 
   const continueOnFailure = Boolean(args.continue_on_failure ?? args.continueOnFailure);
@@ -1414,7 +1463,7 @@ export async function navigate(
   const skipped: Array<{ i: number; goal: string | undefined; status: string; reason: string | null }> = [];
   let stopped = false;
   for (const [idx, sub] of subgoals.entries()) {
-    if (sub.viewport) {
+    if (sub.viewport && !(idx === 0 && startUrl)) {
       carry = null;
       ctx.obs = null;
       const resize = await callTool("browser_viewport", { ...sub.viewport });
@@ -1424,7 +1473,7 @@ export async function navigate(
         legs.push({ i: offset + idx + 1, goal: sub.goal, status, steps: [], reason });
         return finish();
       }
-      await callTool("browser_settle", { expect: "dom", timeoutMs: 250 });
+      await callTool("browser_settle", { expect: "dom", timeoutMs: 250, readNext: true });
     }
     const leg = await runSubgoal(
       callTool,
