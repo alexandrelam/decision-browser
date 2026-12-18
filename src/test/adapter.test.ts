@@ -227,3 +227,93 @@ test("extraction-only leg uses the configured endpoint and reports errors", asyn
   assert.deepEqual(calls, ["https://example.org/v1/decisions reader"]);
   assert.match(out.subgoals?.[0]?.answers?.title?.error ?? "", /400/);
 });
+
+import { loginGate, sandboxConnection, showLogin } from "../browsers/sandbox.ts";
+import { flags } from "../browser.ts";
+
+test("the default sandbox shares a profile across headless and interactive launches only", () => {
+  const { name, options } = sandboxConnection();
+  assert.equal(name, "decision-browser");
+  assert.match(options.profile!, /\.decision-browser[\\/]profile$/);
+  for (const headed of [true, false]) {
+    assert.deepEqual(flags(name, { ...options, headed }), [
+      "--session",
+      name,
+      "--profile",
+      options.profile,
+      "--headed",
+      String(headed),
+    ]);
+  }
+  assert.equal(sandboxConnection("parallel").options.profile, undefined);
+  for (const mode of [{ cdp: "9222" }, { autoConnect: true }, { pinTab: true }]) {
+    const attached = sandboxConnection(undefined, mode);
+    assert.notEqual(attached.name, name);
+    assert.equal(attached.options.profile, undefined);
+    assert.throws(() => sandboxConnection(name, mode));
+  }
+});
+
+test("login detection withholds page data and screenshots and stops retries", async () => {
+  let batches = 0;
+  const login = { url: "https://site.test/login?token=private", headless: true };
+  const call = browser(
+    async () => {
+      batches++;
+      return [{ snapshot: "secret" }, { result: { login } }];
+    },
+    { dir: "captures", allowed: () => true },
+    true,
+  );
+  for (const op of ["browser_snapshot", "browser_snapshot", "browser_act"]) {
+    assert.equal(await call(op, {}), "Error: Manual login required");
+  }
+  assert.equal(batches, 1);
+  assert.deepEqual(call.login(), login);
+  assert.deepEqual(call.screenshots, []);
+});
+
+test("manual handoff respects domain limits and preserves an already visible login", async () => {
+  const login = { url: "https://site.test/login?token=private", headless: true };
+  const opened: string[] = [];
+  const open = async (url: string) => opened.push(url);
+  assert.equal((await showLogin(login, () => false, open)).status, "blocked");
+  assert.equal((await showLogin({ ...login, headless: false }, () => true, open)).status, "needs_help");
+  assert.deepEqual(opened, []);
+  const result = await showLogin(login, () => true, open);
+  assert.equal(result.login_required, true);
+  assert.equal(result.window_opened, true);
+  assert.deepEqual(opened, [login.url]);
+  assert.doesNotMatch(JSON.stringify(result), /private/);
+  const failure = await showLogin(
+    login,
+    () => true,
+    async () => {
+      throw Error("private");
+    },
+  );
+  assert.equal(failure.window_opened, false);
+  assert.doesNotMatch(JSON.stringify(failure), /private/);
+});
+
+test("the browser probe distinguishes login gates from optional sign-in links", () => {
+  const probe = new Function("document", "location", "getComputedStyle", "return (" + loginGate.toString() + ")()");
+  function check(text: string, fields: string[], pathname = "/") {
+    const element = { getClientRects: () => [{}], textContent: text };
+    return probe(
+      {
+        body: { innerText: text },
+        querySelectorAll: (selector: string) =>
+          fields.some((field) => selector.split(",").includes(field)) ? [element] : [],
+      },
+      { pathname },
+      () => ({ visibility: "visible" }),
+    );
+  }
+  assert.equal(check("Sign in", ["a"]), false);
+  assert.equal(check("Newsletter", ["input[type=email]", "button"]), false);
+  assert.equal(check("Account", ["input[type=password]"]), true);
+  assert.equal(check("Verify", ['input[autocomplete~="one-time-code"]']), true);
+  assert.equal(check("Welcome", ["input[type=email]"], "/signin"), true);
+  assert.equal(check("Sign in to continue", []), true);
+});

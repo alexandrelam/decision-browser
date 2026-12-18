@@ -59,6 +59,20 @@ node --experimental-strip-types src/cli.ts --session docs --close
 
 The first command opens a page. The second proposes one step without acting. A session stays open for inspection or intervention until closed. Use a unique session per concurrent task. The default name is `decision-browser`. To inspect the same session manually use `npx agent-browser --session docs snapshot -i` before closing it.
 
+## Persistent sandbox and manual sign-in
+
+Omit `--session` for everyday tasks. The default `decision-browser` session uses a dedicated Chrome profile in `~/.decision-browser/profile`. Starting with a URL runs headlessly. Closing with `--close` keeps the profile. Sites control when cookies expire. Use a different session name for disposable or concurrent tasks. Browser attachments use a separate session.
+
+When the CLI detects a sign-in form or verification challenge, it withholds that observation from the model and skips its screenshot. It opens the page visibly in the same profile and returns `needs_help` with `login_required: true` (exit 2). Check `window_opened`, verify the address and sign in yourself. Leave the window open. Resume the unfinished work without a starting URL to keep the current tab.
+
+```sh
+node --experimental-strip-types src/cli.ts --url https://example.com/account --goal "Check the account heading"
+# After manual sign-in, if needed
+node --experimental-strip-types src/cli.ts --goal "Check the account heading"
+```
+
+Switching to a visible window restarts Chrome and reopens the URL. A temporary dialog or single-use SSO link may need to be reopened manually. Detection is heuristic and requires a desktop for handoff. Treat the profile as private. Later tasks can access signed-in sites, and ordinary observations may send account content to the configured provider. Keep secrets out of plans and traces.
+
 ## Attach to a running browser
 
 With a browser already accepting local CDP connections, pass `--cdp 9222` or its browser WebSocket URL. Use `--auto-connect` only when automatic selection is appropriate. Both modes pin the session. A starting URL opens a dedicated tab when attaching. With no starting URL the CLI works on the bound tab, so verify its identity before sending observations to a provider. You can also add `--pin-tab` to a session that you connected manually.

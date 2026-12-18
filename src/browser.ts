@@ -2,11 +2,13 @@ import { execFile } from "node:child_process";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { runSignal } from "./core/budgets.ts";
+import { loginGate, type Login } from "./browsers/sandbox.ts";
 import { executable } from "./browsers/binary.ts";
 import { settleExpression } from "./browsers/settle.ts";
 import type { CallTool, RowOption } from "./core/types.ts";
 
 type Meta = {
+  login?: Login;
   url: string;
   title: string;
   text: string;
@@ -15,13 +17,15 @@ type Meta = {
 };
 type Tree = { snapshot: string; origin?: string; refs?: Record<string, { role: string; name?: string }> };
 type Batch = (commands: string[][]) => Promise<unknown[]>;
-export type Connection = { cdp?: string; autoConnect?: boolean; pinTab?: boolean };
+export type Connection = { cdp?: string; autoConnect?: boolean; pinTab?: boolean; profile?: string; headed?: boolean };
 export function flags(session: string, opts: Connection = {}) {
   if (!/^[\w-]{1,48}$/.test(session)) throw Error("Invalid session name");
   if (opts.cdp && opts.autoConnect) throw Error("Choose --cdp or --auto-connect");
   return [
     "--session",
     session,
+    ...(opts.profile ? ["--profile", opts.profile] : []),
+    ...(opts.headed === undefined ? [] : ["--headed", String(opts.headed)]),
     ...(opts.cdp ? ["--cdp", opts.cdp] : opts.autoConnect ? ["--auto-connect"] : []),
     ...(opts.pinTab || opts.cdp || opts.autoConnect ? ["--pin-tab"] : []),
   ];
@@ -67,7 +71,10 @@ export function transport(session: string, opts: Connection = {}): Batch {
 }
 
 // Static browser-side code only. No page text or model output is interpolated.
-const metadata = (limit: number) =>
+const metadata = (limit: number, guard: boolean) =>
+  (guard
+    ? `(${loginGate.toString()})() ? {login:{url:location.href,headless:navigator.userAgent.includes("HeadlessChrome")}} : `
+    : "") +
   "({url:location.href,title:document.title,text:document.body.innerText.slice(0," +
   limit +
   ")," +
@@ -115,7 +122,12 @@ export function rowsFrom(snapshot: Tree, meta: Meta) {
   return rows;
 }
 
-export function browser(execute: Batch, capture?: { dir: string; allowed: (url: string) => boolean }) {
+export function browser(
+  execute: Batch,
+  capture?: { dir: string; allowed: (url: string) => boolean },
+  guardLogin = false,
+) {
+  let login: Login | undefined;
   const screenshots: { operation: string; url: string; path?: string; error?: string }[] = [];
   let pending = "initial";
   const metrics = { cli_invocations: 0, snapshot_ms: 0, target_validation_ms: 0, action_ms: 0 };
@@ -134,9 +146,13 @@ export function browser(execute: Batch, capture?: { dir: string; allowed: (url: 
   async function snapshot(limit = 4000) {
     const [tree, evaluation] = (await batch([
       ["snapshot", "-i", "-u"],
-      ["eval", metadata(limit)],
+      ["eval", metadata(limit, guardLogin)],
     ])) as [Tree, { result: Meta }];
     const meta = evaluation.result;
+    if (guardLogin && meta.login) {
+      login = meta.login;
+      throw Error("Manual login required");
+    }
     if (tree.origin && tree.origin !== meta.url) throw Error("Page changed during snapshot");
     const rows = rowsFrom(tree, meta);
     return { url: meta.url, title: meta.title, text: meta.text, scroll: meta.scroll, rows };
@@ -144,6 +160,7 @@ export function browser(execute: Batch, capture?: { dir: string; allowed: (url: 
   let last: Awaited<ReturnType<typeof snapshot>> | undefined;
   const call: CallTool = async (name, args) => {
     try {
+      if (login) return "Error: Manual login required";
       if (name === "navigate") {
         await act([["open", String(args.url)]]);
       } else if (name === "browser_snapshot") {
@@ -222,5 +239,5 @@ export function browser(execute: Batch, capture?: { dir: string; allowed: (url: 
       return "Error: " + (e as Error).message;
     }
   };
-  return Object.assign(call, { metrics, screenshots });
+  return Object.assign(call, { metrics, screenshots, login: () => login });
 }

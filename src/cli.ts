@@ -2,6 +2,7 @@ import { parseArgs } from "node:util";
 import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import { domainAllowed } from "./core/verification.ts";
 import { resolve } from "node:path";
+import { sandboxConnection, showLogin } from "./browsers/sandbox.ts";
 import { browser, transport } from "./browser.ts";
 import { navigate, decideOnce } from "./core/navigator.ts";
 import { planSchema } from "./core/tools.ts";
@@ -21,7 +22,7 @@ async function main() {
       goal: { type: "string" },
       url: { type: "string" },
       success: { type: "string" },
-      session: { type: "string", default: "decision-browser" },
+      session: { type: "string" },
       decide: { type: "boolean" },
       close: { type: "boolean" },
       help: { type: "boolean" },
@@ -31,6 +32,7 @@ async function main() {
   });
   if (v.help)
     return console.log(`npm start -- [--session NAME] [--url URL] (--plan FILE | --goal TEXT [--success TEXT])
+  --session NAME  use a separate session instead of the persistent sandbox with manual login
   --cdp PORT_OR_URL | --auto-connect   attach to a running browser (pins tab)
   --pin-tab  fail if the bound tab disappears
   --model ID  select a decision model (default OpenRouter Jev)
@@ -44,9 +46,13 @@ async function main() {
   const attached = Boolean(v.cdp || v["auto-connect"]);
   if (v.screenshots && (v.close || v.decide)) throw Error("--screenshots requires a navigation run");
   if (attached && v.close) throw Error("Use agent-browser tab close with the dedicated tab ID for attached sessions");
-  const batch = transport(v.session, { cdp: v.cdp, autoConnect: v["auto-connect"], pinTab: v["pin-tab"] });
+  const { name, options } = sandboxConnection(v.session, {
+    cdp: v.cdp,
+    autoConnect: v["auto-connect"],
+    pinTab: v["pin-tab"],
+  });
   if (v.close) {
-    await batch([["close"]]);
+    await transport(name, options)([["close"]]);
     return console.log('{"status":"closed"}');
   }
   if (v.plan && (v.goal || v.success)) throw Error("Choose --plan or --goal");
@@ -71,6 +77,8 @@ async function main() {
     };
   }
 
+  const persistent = Boolean(options.profile);
+  const batch = transport(name, persistent && args.start_url ? { ...options, headed: false } : options);
   if (attached && args.start_url && !v.decide) {
     // Avoid replacing the user's active page when explicitly attaching.
     const [tab] = (await batch([["tab", "new", "about:blank"]])) as [{ targetId?: string }];
@@ -78,22 +86,42 @@ async function main() {
     await batch([["tab", tab.targetId]]);
     console.error("Pinned new tab", tab.targetId);
   }
-  const call = browser(batch, capture);
+  const call = browser(batch, capture, persistent);
   if (v.decide) {
     if (!args.goal || args.start_url) throw Error("--decide needs a single goal on an already open page");
-    return console.log(
+  }
+  const result = v.decide
+    ? await decideOnce(call, client, cfg, {
+        ...args,
+        goal: args.goal!,
+        success_criteria: args.success_criteria || args.goal!,
+      })
+    : await navigate(call, client, cfg, args);
+  const login = call.login();
+  if (login) {
+    const handoff = await showLogin(
+      login,
+      (url) => domainAllowed(url, cfg),
+      (url) => transport(name, { ...options, headed: true })([["open", url]]),
+    );
+    console.log(
       JSON.stringify(
-        await decideOnce(call, client, cfg, {
-          ...args,
-          goal: args.goal,
-          success_criteria: args.success_criteria || args.goal,
-        }),
+        {
+          ...result,
+          ...handoff,
+          final_url: "",
+          final_title: "",
+          page_excerpt: null,
+          ...(capture ? { screenshots: call.screenshots } : {}),
+        },
         null,
         2,
       ),
     );
+    process.exitCode = 2;
+    return;
   }
-  const result = await navigate(call, client, cfg, args);
+  if (v.decide) return console.log(JSON.stringify(result, null, 2));
 
   console.log(JSON.stringify(capture ? { ...result, screenshots: call.screenshots } : result, null, 2));
   if (result.status !== "done") process.exitCode = result.status === "error" ? 1 : 2;

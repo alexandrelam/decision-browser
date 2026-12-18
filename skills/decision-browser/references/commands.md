@@ -2,12 +2,12 @@
 
 Run commands from the checkout with Node 22.13 or newer. For a fresh install use `npm ci` with optional dependencies enabled. If Chrome is missing, use `npx agent-browser install`. Run `npm run demo` to check the local browser and a deterministic fixture without credentials.
 
-Use the project's installed agent-browser version. The runner takes a session name of 1–48 letters, digits, underscores or hyphens. A new session is independent of the user's normal browser. Avoid parallel writers to one session.
+Use the project's installed agent-browser version. The runner takes a session name of 1–48 letters, digits, underscores or hyphens. Omit `--session` to reuse the persistent sandbox. Direct agent-browser commands must specify `--session decision-browser` for this sandbox. Choose a different name for a disposable session or attachment. Avoid parallel writers to one session.
 
 ## Single goal on a public page
 
 ```sh
-node --experimental-strip-types src/cli.ts --session docs-42 --url https://example.com --goal "Check the page heading" --success "Example Domain is visible"
+node --experimental-strip-types src/cli.ts --url https://example.com --goal "Check the page heading" --success "Example Domain is visible"
 ```
 
 ## Attach to Brave or Chrome
@@ -17,23 +17,23 @@ For an explicit request like “run it in my browser,” use `--cdp` with the ac
 ## Inspect and preview
 
 ```sh
-npx --no-install agent-browser --session docs-42 get url
-npx --no-install agent-browser --session docs-42 snapshot -i
-node --experimental-strip-types src/cli.ts --session docs-42 --decide --goal "Open the Learn more link"
+npx --no-install agent-browser --session decision-browser get url
+npx --no-install agent-browser --session decision-browser snapshot -i
+node --experimental-strip-types src/cli.ts --decide --goal "Open the Learn more link"
 ```
 
 Preview accepts one goal on an open page. Read `status`, `operation`, `target_label`, `confidence` and `reason`. A proposal executes no browser action. Its exit code alone cannot establish that an operation was proposed.
 
-For a permitted manual fix, use a ref from the latest snapshot. For example, if the desired link is currently e3, use `npx --no-install agent-browser --session docs-42 click "@e3"`. Refresh refs after changes. Use `get text "@e3"` for exact text on a current element.
+For a permitted manual fix, use a ref from the latest snapshot. For example, if the desired link is currently e3, use `npx --no-install agent-browser --session decision-browser click "@e3"`. Refresh refs after changes. Use `get text "@e3"` for exact text on a current element.
 
 ## Continue and close
 
 ```sh
-node --experimental-strip-types src/cli.ts --session docs-42 --plan resume.json
-node --experimental-strip-types src/cli.ts --session docs-42 --close
+node --experimental-strip-types src/cli.ts --plan resume.json
+node --experimental-strip-types src/cli.ts --close
 ```
 
-Close only after verification. Navigation returns 0 for done, 2 for a handoff or partial result, and 1 for an error. Read stderr for startup errors. Keep traces off unless needed since they can contain page text and values.
+Closing keeps the sandbox profile. Close only after verification. Navigation returns 0 for done, 2 for a handoff or partial result, and 1 for an error. Read stderr for startup errors. Keep traces off unless needed since they can contain page text and values.
 
 ## Providers
 
