@@ -2,7 +2,7 @@
 
 # ![decision-browser](docs/assets/decision-browser.png)
 
-**Give your agent a browser task. Get back answers, evidence, and a record of what happened.**
+**agent-browser + a decision model. From goal to answer in seconds.**
 
 [![Node.js 22.13+](https://img.shields.io/badge/Node.js-22.13%2B-32664b)](https://nodejs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-3178c6)](https://www.typescriptlang.org/)
@@ -12,9 +12,17 @@
 
 </div>
 
-A coding agent needs to check a project's license, read its installation instructions, and find out how it controls Chrome. With **decision-browser**, it can hand off the whole investigation in one CLI call.
+Give **decision-browser** a goal and a few questions in one CLI call. It navigates across pages, checks the result, and returns structured answers with evidence.
 
-The agent sets the goals and decides what counts as success. A decision model picks the next action from the page. The CLI checks the target, drives [agent-browser](https://github.com/vercel-labs/agent-browser), and returns JSON your agent can use in its answer. No MCP server or browser extension is required.
+The decision model picks the next action from a compact page snapshot. **decision-browser** validates the target and sends commands in batches to the native [agent-browser CLI](https://github.com/vercel-labs/agent-browser). That skips a round trip to your main agent on every click. No MCP server or browser extension required.
+
+## How fast?
+
+**3.98 seconds median · 10/10 verified runs** on our [GitHub benchmark](docs/research.md#what-the-benchmark-measured).
+
+Starting on a GitHub repository page, the CLI opened the skill directory, found `SKILL.md`, and answered a question about the browser protocol. Each trial independently checked the final URL, page text, and answer. We used Brave and Jev 1.16, with the starting page already loaded.
+
+For a longer task, the [multi-page example](#research-a-github-repository) returned **four answers in 8.0 seconds** in one headless run.
 
 ## Quick start
 
