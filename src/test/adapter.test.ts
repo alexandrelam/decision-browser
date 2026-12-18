@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { browser, transport } from "../browser.ts";
 import { planSchema } from "../core/tools.ts";
 
-function fixture() {
+function fixture(capture?: Parameters<typeof browser>[1]) {
   const page = { name: "Search", url: "https://example.org/" };
   const actions: string[][][] = [];
   const call = browser(async (commands) => {
@@ -15,11 +15,42 @@ function fixture() {
       { snapshot: '- textbox "field" [ref=e3]', refs: { e3: { role: "textbox", name: page.name } } },
       { result: { url: page.url, selects: [], text: "Welcome" } },
     ];
-  });
+  }, capture);
   const act = (operation: string, value?: string) =>
     call("browser_act", { operation, value, ref: "e3", expect: { role: "textbox", name: "Search" } });
-  return { page, actions, act, observe: () => call("browser_snapshot", {}) };
+  return { page, actions, act, screenshots: call.screenshots, observe: () => call("browser_snapshot", {}) };
 }
+
+test("screenshots follow successful actions once and skip excluded pages", async () => {
+  const f = fixture({ dir: "captures", allowed: (url) => url.startsWith("https://example.org/") });
+  await f.observe();
+  await f.observe();
+  await f.act("CLICK");
+  f.page.url += "details";
+  await f.observe();
+  await f.act("CLICK");
+  f.page.url = "https://excluded.example/";
+  await f.observe();
+  assert.deepEqual(
+    f.screenshots.map((s) => s.operation),
+    ["initial", "click"],
+  );
+  assert.equal(f.screenshots[1].url, "https://example.org/details");
+  assert.match(f.screenshots[1].path!, /002-click\.png$/);
+  assert.equal(f.actions.filter((commands) => commands[0][0] === "screenshot").length, 2);
+});
+
+test("a screenshot error leaves the page observation usable", async () => {
+  const call = browser(
+    async (commands) => {
+      if (commands[0][0] === "screenshot") throw Error("disk full");
+      return [{ snapshot: "" }, { result: { url: "https://example.org/", selects: [], text: "Welcome" } }];
+    },
+    { dir: "captures", allowed: () => true },
+  );
+  assert.match(String(await call("browser_snapshot", {})), /Welcome/);
+  assert.equal(call.screenshots[0].error, "Screenshot failed");
+});
 
 test("typing and Enter use two ordered commands with a literal value", async () => {
   const f = fixture();

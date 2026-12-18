@@ -1,5 +1,6 @@
 import { parseArgs } from "node:util";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { domainAllowed } from "./core/verification.ts";
 import { resolve } from "node:path";
 import { browser, transport } from "./browser.ts";
 import { navigate, decideOnce } from "./core/navigator.ts";
@@ -24,6 +25,7 @@ async function main() {
       close: { type: "boolean" },
       help: { type: "boolean" },
       trace: { type: "boolean" },
+      screenshots: { type: "boolean" },
     },
   });
   if (v.help)
@@ -35,8 +37,10 @@ async function main() {
   --adapter FILE  trusted local module exporting decide()
   --decide  propose one action on an existing session (single goal only)
   --trace   save detailed navigation traces under .traces/
+  --screenshots  save initial and post-action viewport PNGs under .traces/
   --close   close the named browser session and exit`);
   const attached = Boolean(v.cdp || v["auto-connect"]);
+  if (v.screenshots && (v.close || v.decide)) throw Error("--screenshots requires a navigation run");
   if (attached && v.close) throw Error("Use agent-browser tab close with the dedicated tab ID for attached sessions");
   const batch = transport(v.session, { cdp: v.cdp, autoConnect: v["auto-connect"], pinTab: v["pin-tab"] });
   if (v.close) {
@@ -56,6 +60,14 @@ async function main() {
   args.explore = "never";
   const { cfg, client } = await provider(v);
   cfg.tracesDir = v.trace ? resolve(".traces") : "";
+  let capture;
+  if (v.screenshots) {
+    mkdirSync(".traces", { recursive: true });
+    capture = {
+      dir: mkdtempSync(resolve(".traces", "screenshots-")),
+      allowed: (url: string) => domainAllowed(url, cfg),
+    };
+  }
 
   if (attached && args.start_url && !v.decide) {
     // Avoid replacing the user's active page when explicitly attaching.
@@ -64,7 +76,7 @@ async function main() {
     await batch([["tab", tab.targetId]]);
     console.error("Pinned new tab", tab.targetId);
   }
-  const call = browser(batch);
+  const call = browser(batch, capture);
   if (v.decide) {
     if (!args.goal || args.start_url) throw Error("--decide needs a single goal on an already open page");
     return console.log(
@@ -81,7 +93,7 @@ async function main() {
   }
   const result = await navigate(call, client, cfg, args);
 
-  console.log(JSON.stringify(result, null, 2));
+  console.log(JSON.stringify(capture ? { ...result, screenshots: call.screenshots } : result, null, 2));
   if (result.status !== "done") process.exitCode = result.status === "error" ? 1 : 2;
 }
 main().catch((e) => {

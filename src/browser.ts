@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { runSignal } from "./core/budgets.ts";
 import { executable } from "./browsers/binary.ts";
@@ -114,7 +115,9 @@ export function rowsFrom(snapshot: Tree, meta: Meta) {
   return rows;
 }
 
-export function browser(execute: Batch) {
+export function browser(execute: Batch, capture?: { dir: string; allowed: (url: string) => boolean }) {
+  const screenshots: { operation: string; url: string; path?: string; error?: string }[] = [];
+  let pending = "initial";
   const metrics = { cli_invocations: 0, snapshot_ms: 0, target_validation_ms: 0, action_ms: 0 };
   const batch: Batch = async (commands) => {
     metrics.cli_invocations++;
@@ -147,6 +150,19 @@ export function browser(execute: Batch) {
         const start = Date.now();
         last = await snapshot(Number(args.text_chars) || 12000);
         metrics.snapshot_ms += Date.now() - start;
+        // Capture once per action, never on pre-action checks or repeated question reads.
+        if (capture && pending && capture.allowed(last.url)) {
+          const operation = pending;
+          pending = "";
+          const url = last.url;
+          const path = join(capture.dir, String(screenshots.length + 1).padStart(3, "0") + "-" + operation + ".png");
+          try {
+            await batch([["screenshot", path]]);
+            screenshots.push({ operation, url, path });
+          } catch {
+            screenshots.push({ operation, url, error: "Screenshot failed" });
+          }
+        }
         return JSON.stringify(last);
       } else if (name === "browser_settle") {
         const ms = Number(args.timeoutMs) || 500;
@@ -164,6 +180,7 @@ export function browser(execute: Batch) {
           const [page] = (await batch([["get", "url"]])) as [{ url: string }];
           if (!last || page.url !== last.url) throw Error("stale: page changed before scroll");
           await act([["scroll", op === "SCROLL_DOWN" ? "down" : "up", "600"]]);
+          pending = op.toLowerCase();
           return "ok";
         }
         const start = Date.now();
@@ -198,11 +215,12 @@ export function browser(execute: Batch) {
           if (op === "TYPE_AND_SUBMIT") commands.push(["press", "Enter"]);
         } else throw Error("Unsupported operation");
         await act(commands);
+        pending = op.toLowerCase();
       } else throw Error("Unsupported browser request");
       return "ok";
     } catch (e) {
       return "Error: " + (e as Error).message;
     }
   };
-  return Object.assign(call, { metrics });
+  return Object.assign(call, { metrics, screenshots });
 }

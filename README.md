@@ -87,6 +87,18 @@ Use a leg's own `values` to replace the shared values. A leg with `optional: tru
 
 Read JSON on stdout and diagnostics on stderr. Navigation exits 0 for done, 2 for handoff or partial completion and 1 for errors. Inspect `reason`, `steps`, `page_excerpt` and `usage`. After resolving the stopped leg manually, pass `remaining_subgoals` as the new plan's `subgoals` on the same session, retaining any shared values. These are the legs **after** the stopped one. If it still needs work, include it again. Omit the original start URL when resuming.
 
+## Capture screenshots
+
+Add `--screenshots` to a goal or plan to save viewport PNGs in a unique, Git-ignored folder under `.traces/`. For example, with a configured provider, run the [GitHub research plan](docs/research.md).
+
+```sh
+node --experimental-strip-types src/cli.ts --session research --plan docs/github-research.json --screenshots
+```
+
+The runner captures the first observation and the next observation after each successful click, text entry, selection, Enter or scroll. Waits and repeated reads do not trigger extra images. An action without a subsequent observation may have no image. The JSON `screenshots` array records the operation, observed URL and absolute path or capture error. A capture failure does not retry the action.
+
+Screenshots are local and optional, independent of `--trace`. They add browser time and may include private content such as filled fields. Keep them private. The model still receives text observations only.
+
 ## Deterministic completion
 
 For a single goal or each individual subgoal, use `assertions` to define the complete finish condition. All must match the same observation. Passing checks can finish the leg without an extra decision. A model's completion claim cannot override a failed assertion. Keep `success_criteria` consistent with the assertions since it guides the model. Put any additional semantic requirements in `final_check`.
