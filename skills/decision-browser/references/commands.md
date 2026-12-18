@@ -12,7 +12,7 @@ node --experimental-strip-types src/cli.ts --session docs-42 --url https://examp
 
 ## Attach to Brave or Chrome
 
-Use `--cdp 9222` or the approved browser endpoint for a specific running instance. Use `--auto-connect` only if discovery is appropriate. Both pin the session. Include a starting URL for a fresh tab. Keep the printed target ID for cleanup and use the same session without a starting URL to resume. Never use `--close` for a user's browser. Close only your own tab with `npx --no-install agent-browser --session docs-42 tab close TARGET_ID`.
+For an explicit request like “run it in my browser,” use `--cdp` with the active browser’s debugging port or WebSocket endpoint. Use `--auto-connect` only when discovery unambiguously selects the requested browser. Both pin the session. Include a starting URL for a fresh tab. Keep the printed target ID for cleanup and use the same session without a starting URL to resume. Never use `--close` for a user's browser. Close only your own tab with `npx --no-install agent-browser --session docs-42 tab close TARGET_ID`.
 
 ## Inspect and preview
 
