@@ -8,6 +8,7 @@
     "node": ">=22.13"
   },
   "scripts": {
+    "prepare": "husky",
     "lint": "oxlint --deny-warnings src benchmarks examples",
     "lint:fix": "oxlint --fix --deny-warnings src benchmarks examples",
     "format": "oxfmt --write .",
@@ -28,6 +29,7 @@
   },
   "devDependencies": {
     "@types/node": "22.20.8",
+    "husky": "9.1.7",
     "oxfmt": "0.83.0",
     "oxlint": "1.98.0",
     "typescript": "5.9.3"

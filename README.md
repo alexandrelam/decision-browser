@@ -27,6 +27,8 @@ npm run live
 
 ## Development
 
+Run `npm ci` after cloning to install dependencies and activate the Husky pre-commit hook. Before each commit, the hook runs `npm run check` across the working tree, including unstaged changes. It blocks the commit if any check fails. It never rewrites or stages files. Browser smoke tests and paid live runs stay separate.
+
 Run `npm run check` to check lint rules, formatting, strict TypeScript and offline tests. Use `npm run fix` to apply safe Oxlint fixes and format the project with Oxfmt. The individual commands are `npm run lint`, `npm run lint:fix`, `npm run format`, `npm run format:check` and `npm run typecheck`. The formatter covers code and JSON. It skips Markdown, YAML, generated results and the npm lockfile.
 
 ## Choose a decision model
