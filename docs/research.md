@@ -14,7 +14,7 @@ The [complete JSON plan](github-research.json) uses three subgoals. Open the pla
 
 The runner collects the first two sets of answers before leaving those pages. The protocol question sits at the plan level because the skill file is the intended final page. Plan-level questions only see the last page reached. Astra combines the answers across pages.
 
-After [setup](../README.md#try-it), run this PowerShell example from the repository root. It opens a disposable session, calls the configured provider and saves the result outside the checkout. The live site can change.
+After [setup](../README.md#quick-start), run this PowerShell example from the repository root. It opens a disposable session, calls the configured provider and saves the result outside the checkout. The live site can change.
 
 ```powershell
 $path = Join-Path $env:TEMP "github-research-$([guid]::NewGuid()).json"
@@ -29,7 +29,7 @@ $result.answers
 $path
 ```
 
-To use an approved running browser, add `--cdp 9222` to the Node command if that is its debugging port. Follow the [attached tab cleanup instructions](../README.md#attach-to-a-running-browser). For the disposable session, after verification run `node --experimental-strip-types src/cli.ts --session github-research --close`.
+To use an approved running browser, add `--cdp 9222` to the Node command if that is its debugging port. Follow the [attached tab cleanup instructions](cli.md#attach-to-a-running-browser). For the disposable session, after verification run `node --experimental-strip-types src/cli.ts --session github-research --close`.
 
 ## Ask questions without navigating
 
@@ -151,6 +151,6 @@ Resume in the same session. Inspect the live page first because an action may al
 
 The [GitHub benchmark](../benchmarks/plans/github.json) uses a shorter two-subgoal plan. It opens the skill directory and file, then answers the protocol question. The [case definition](../benchmarks/cases/github.json) independently checks the final URL, rendered text and selected answer.
 
-In one ten-trial Brave run with `typesafe/jev-1.16-20261216` and minimum confidence 0.6, all 10 trials passed without handoffs. Median time was 3.98 seconds and P95 was 6.07 seconds. Reported decision costs totaled $0.006243, or $0.0006243 per verified success. These figures apply only to that shorter task and environment. See [benchmark commands](../README.md#benchmarks) to repeat the measurement.
+In one ten-trial Brave run with `typesafe/jev-1.16-20261216` and minimum confidence 0.6, all 10 trials passed without handoffs. Median time was 3.98 seconds and P95 was 6.07 seconds. Reported decision costs totaled $0.006243, or $0.0006243 per verified success. These figures apply only to that shorter task and environment. See [benchmark commands](cli.md#benchmarks) to repeat the measurement.
 
 [Back to the decision loop](README.md) · [Proposed research features](roadmap.md)

@@ -1,164 +1,115 @@
-# decision-browser
+<div align="center">
 
-Give a decision model a browser goal or a JSON plan. The runner drives a named agent-browser session through the native CLI. Jev via OpenRouter is the default. No MCP server or Chrome extension is required.
+# ![decision-browser](docs/assets/decision-browser.png)
 
-See the [CLI and decision loop guide](docs/README.md), [multi-page research walkthrough](docs/research.md) and [proposed research features](docs/roadmap.md).
+**Give your agent a browser task. Get back answers, evidence, and a record of what happened.**
 
-## Agent skill
+[![Node.js 22.13+](https://img.shields.io/badge/Node.js-22.13%2B-32664b)](https://nodejs.org/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-3178c6)](https://www.typescriptlang.org/)
+[![License](https://img.shields.io/badge/License-PolyForm%20Noncommercial-60519b)](LICENSE)
 
-The [decision-browser skill](skills/decision-browser/SKILL.md) teaches a parent agent to write a plan, verify each outcome and resume in the same agent-browser session after a blocker. To use it directly, ask the agent to read the skill file from this checkout. If your client supports skill installation, install the entire `skills/decision-browser` folder and keep the CLI checkout available.
+[Quick start](#quick-start) · [GitHub example](#research-a-github-repository) · [CLI reference](docs/cli.md) · [Agent skill](skills/decision-browser/SKILL.md)
 
-> Use $decision-browser to find North Wind in the public library catalog, check availability and report the author. Stop before placing a hold.
+</div>
 
-## Try it
+A coding agent needs to check a project's license, read its installation instructions, and find out how it controls Chrome. With **decision-browser**, it can hand off the whole investigation in one CLI call.
 
-Use Node 22.13+ and npm. From this folder, install dependencies with `npm ci`. Keep optional dependencies enabled for the platform binary. If Chrome is missing, run `npx agent-browser install`.
+The agent sets the goals and decides what counts as success. A decision model picks the next action from the page. The CLI checks the target, drives [agent-browser](https://github.com/vercel-labs/agent-browser), and returns JSON your agent can use in its answer. No MCP server or browser extension is required.
 
-- `npm test` runs the navigator and adapter tests without a browser or key.
-- `npm run smoke` uses a local fixture and real browser without a key.
-- `npm run live` runs [this two-leg plan](examples/plan.json) against that fixture through OpenRouter. It checks the final URL, sets a $0.02 decision budget and closes its isolated session.
+## Quick start
 
-For the default provider, set `OPENROUTER_API_KEY` in the environment. If the Windows user variable is set but the current shell predates it, refresh just that variable in PowerShell.
-
-```powershell
-$env:OPENROUTER_API_KEY = [Environment]::GetEnvironmentVariable('OPENROUTER_API_KEY','User')
-npm run live
-```
-
-## Development
-
-Run `npm ci` after cloning to install dependencies and activate the Husky pre-commit hook. Before each commit, the hook runs `npm run check` across the working tree, including unstaged changes. It blocks the commit if any check fails. It never rewrites or stages files. Browser smoke tests and paid live runs stay separate.
-
-Run `npm run check` to check lint rules, formatting, strict TypeScript and offline tests. Use `npm run fix` to apply safe Oxlint fixes and format the project with Oxfmt. The individual commands are `npm run lint`, `npm run lint:fix`, `npm run format`, `npm run format:check` and `npm run typecheck`. The formatter covers code and JSON. It skips Markdown, YAML, generated results and the npm lockfile.
-
-## Choose a decision model
-
-Run `npm run demo` to exercise the full browser loop locally with the [deterministic fixture adapter](examples/fixture.mjs). It uses no key and only understands the test site.
-
-For OpenRouter Decisions v1, use `--model ID` or `DECISION_MODEL`. For another compatible service, provide the base URL without the final `/decisions` path. The client sends a POST with `{model, state, questions}`. Custom endpoints use only `DECISION_API_KEY` when set. HTTPS is required outside loopback. You can also set `DECISION_BASE_URL`.
+You'll need Node.js 22.13+ and npm. Keep optional dependencies enabled so npm installs the native browser CLI for your platform.
 
 ```sh
-node --experimental-strip-types src/cli.ts --endpoint http://localhost:9000/v1 --model my-model --url https://example.com --goal "Check the heading"
+git clone https://github.com/alexandrelam/decision-browser.git
+cd decision-browser
+npm ci
+npx agent-browser install
+npm run demo
 ```
 
-For a different API or local model, use `--adapter ./my-adapter.mjs --model my-model` instead of an endpoint. Only load trusted code. The adapter runs inside Node with access to the environment. Export an async `decide({model, state, questions}, {signal})` function that translates the request and returns `{answers, model, usage:{cost, input_tokens}}`. Budget tracking depends on accurate USD cost reporting.
+The demo opens a local library in Chrome, follows two links, and verifies that the final URL ends in `/book`. Look for `"status": "done"` in the output. It uses a [scripted decision adapter](examples/fixture.mjs) for this site, so you can try the full loop **without an API key**.
 
-Use [typed page questions](docs/research.md#extract-values-from-the-current-page) for text, numbers, dates and lists of strings. With OpenRouter Jev, these send page text separately to `liquid/d1.2` by default. Override with `--extraction-model ID`. The response reports `usage.extraction_model`. For adapters, extraction requests carry plain text state and expect `{type, value}` per field.
+### Run your first live goal
 
-Each question has instructions, optional criteria and a type. Return answers keyed by the same identifiers, including any speculative `next_` questions. For `choice` return `{choice, confidence}` using an offered key. For `noul` return `{noul: probability}` between 0 and 1. For `score` return `{score, confidence}`. Include sensitivity probabilities for proposed operations. See [the client contract](src/core/client.ts).
-
-The legacy key `JEV_OPENROUTER_API_KEY` still works. Existing `JEV_*` loop settings remain fallbacks for `DECISION_*`. Timing is now reported as `decision_ms`. Use `--session jev-runner` to access a session started under the old default.
-
-## Run a goal
+Set `OPENROUTER_API_KEY` in your shell. Live runs send page observations to the provider and may incur charges. The default decision model is `typesafe/jev-1.16`. You can [switch models, connect a compatible endpoint, or write a local adapter](docs/cli.md#choose-a-decision-model).
 
 ```sh
-node --experimental-strip-types src/cli.ts --session docs --url https://example.com --goal "Check the page heading" --success "Example Domain is visible"
-node --experimental-strip-types src/cli.ts --session docs --decide --goal "Open the Learn more link"
-node --experimental-strip-types src/cli.ts --session docs --close
+node --experimental-strip-types src/cli.ts --url https://example.com --goal "Check the page heading" --success "Example Domain is visible"
 ```
 
-The first command opens a page. The second proposes one step without acting. A session stays open for inspection or intervention until closed. Use a unique session per concurrent task. The default name is `decision-browser`. To inspect the same session manually use `npx agent-browser --session docs snapshot -i` before closing it.
+## Research a GitHub repository
 
-## Persistent sandbox and manual sign-in
-
-Omit `--session` for everyday tasks. The default `decision-browser` session uses a dedicated Chrome profile in `~/.decision-browser/profile`. Starting with a URL runs headlessly. Closing with `--close` keeps the profile. Sites control when cookies expire. Use a different session name for disposable or concurrent tasks. Browser attachments use a separate session.
-
-When the CLI detects a sign-in form or verification challenge, it withholds that observation from the model and skips its screenshot. It opens the page visibly in the same profile and returns `needs_help` with `login_required: true` (exit 2). Check `window_opened`, verify the address and sign in yourself. Leave the window open. Resume the unfinished work without a starting URL to keep the current tab.
+The [included research plan](docs/github-research.json) visits the **agent-browser** repository. It checks the README for Chrome support and an installation command, identifies the license, then opens the agent skill to find the browser protocol.
 
 ```sh
-node --experimental-strip-types src/cli.ts --url https://example.com/account --goal "Check the account heading"
-# After manual sign-in, if needed
-node --experimental-strip-types src/cli.ts --goal "Check the account heading"
+node --experimental-strip-types src/cli.ts --plan docs/github-research.json --screenshots > result.json
 ```
 
-Switching to a visible window restarts Chrome and reopens the URL. A temporary dialog or single-use SSO link may need to be reopened manually. Detection is heuristic and requires a desktop for handoff. Treat the profile as private. Later tasks can access signed-in sites, and ordinary observations may send account content to the configured provider. Keep secrets out of plans and traces.
+One headless run took **8.0 seconds** and returned four answers across three subgoals. The provider reported **$0.001249** for eight requests. This is one observation on a live site. Timing, prices, and results can vary.
 
-## Attach to a running browser
-
-With a browser already accepting local CDP connections, pass `--cdp 9222` or its browser WebSocket URL. Use `--auto-connect` only when automatic selection is appropriate. Both modes pin the session. A starting URL opens a dedicated tab when attaching. With no starting URL the CLI works on the bound tab, so verify its identity before sending observations to a provider. You can also add `--pin-tab` to a session that you connected manually.
-
-```sh
-node --experimental-strip-types src/cli.ts --session research --cdp 9222 --url https://example.com --goal "Check the heading" --success "Example Domain is visible"
-npx --no-install agent-browser --session research get url
-```
-
-Some browsers require an approval prompt and a browser-specific endpoint. Treat that endpoint as private. Close only the dedicated tab with `npx --no-install agent-browser --session research tab close TARGET_ID` using the ID printed to stderr. Keep `--close` for disposable sessions. Set `DECISION_BROWSER_BIN` to an absolute native executable path to override the local agent-browser dependency.
-
-## Run a plan
-
-Pass `--plan plan.json` instead of `--goal`. Set `start_url` in the plan or pass `--url` to override it. Omit both to continue in the current session. A plan for a hypothetical catalog might look like this.
+Here's an excerpt from that run. The protocol answer includes the text the model used to make its choice.
 
 ```json
 {
-  "values": {"search": "North Wind"},
-  "subgoals": [
-    {"goal":"Search the catalog for North Wind","success_criteria":"Search results show North Wind"},
-    {"goal":"Open the North Wind book","success_criteria":"The book detail shows its author"}
-  ],
-  "max_steps": 6,
-  "max_ms": 45000,
-  "min_confidence": 0.7
+  "status": "done",
+  "answers": {
+    "protocol": {
+      "choice": "cdp",
+      "p": 1,
+      "evidence": "Chrome/Chromium via CDP with accessibility-tree snapshots and compact @eN element refs."
+    }
+  },
+  "usage": {
+    "requests": 8,
+    "cost_usd": 0.001249,
+    "wall_ms": 8005
+  }
 }
 ```
 
-Use a leg's own `values` to replace the shared values. A leg with `optional: true` may be skipped. See [the input schema](src/core/tools.ts) for questions and final checks. Sensitive actions are gated by default. Keep `allow_sensitive` off unless you intend to authorize sensitive actions across the run. The gate is heuristic.
+Page-specific answers live in `subgoals[i].answers`. The top-level `answers` cover the final page. The optional `screenshots` array points to local PNGs under `.traces/`. Screenshots stay on your machine and may contain private information.
 
-Read JSON on stdout and diagnostics on stderr. Navigation exits 0 for done, 2 for handoff or partial completion and 1 for errors. Inspect `reason`, `steps`, `page_excerpt` and `usage`. After resolving the stopped leg manually, pass `remaining_subgoals` as the new plan's `subgoals` on the same session, retaining any shared values. These are the legs **after** the stopped one. If it still needs work, include it again. Omit the original start URL when resuming.
+[Follow the walkthrough](docs/research.md) to inspect all four answers, verify the evidence, and compare runs.
 
-## Capture screenshots
+## What you can delegate
 
-Add `--screenshots` to a goal or plan to save viewport PNGs in a unique, Git-ignored folder under `.traces/`. For example, with a configured provider, run the [GitHub research plan](docs/research.md).
+| Task | How to express it |
+| --- | --- |
+| Navigate a site | Give a single `--goal` or write an ordered [plan](docs/cli.md#run-a-plan) with success criteria for each step. |
+| Collect structured data | Ask [page questions](docs/research.md#extract-values-from-the-current-page) for text, numbers, dates, lists, yes/no judgments, choices, or scores. |
+| Verify an outcome | Add [assertions](docs/cli.md#deterministic-completion) for URLs, page text, or form state. A model's completion claim cannot override a failed check. |
+| Review the next action | Use `--decide` on an existing session to preview one proposed action without executing it. |
+| Limit a run | Set step, time, confidence, and [spending limits](docs/cli.md#boundaries). The final request can exceed the reported cost budget. |
 
-```sh
-node --experimental-strip-types src/cli.ts --session research --plan docs/github-research.json --screenshots
-```
+With the default OpenRouter setup, typed extraction sends page text separately to `liquid/d1.2`. Select a different model with `--extraction-model`.
 
-The runner captures the first observation and the next observation after each successful click, text entry, selection, Enter or scroll. Waits and repeated reads do not trigger extra images. An action without a subsequent observation may have no image. The JSON `screenshots` array records the operation, observed URL and absolute path or capture error. A capture failure does not retry the action.
+## Keep control of the browser
 
-Screenshots are local and optional, independent of `--trace`. They add browser time and may include private content such as filled fields. Keep them private. The model still receives text observations only.
+By default, tasks start headlessly with a dedicated Chrome profile at `~/.decision-browser/profile`. Closing the browser preserves the profile, so a site's login can carry across runs. Use a separate `--session` for disposable tasks or [attach to a running browser](docs/cli.md#attach-to-a-running-browser) explicitly.
 
-## Deterministic completion
+When the CLI detects a login page, it skips that observation and screenshot, tries to open a visible window, and returns `needs_help` (exit code 2). Verify the address, sign in yourself, then [resume without a starting URL](docs/cli.md#persistent-sandbox-and-manual-sign-in).
 
-For a single goal or each individual subgoal, use `assertions` to define the complete finish condition. All must match the same observation. Passing checks can finish the leg without an extra decision. A model's completion claim cannot override a failed assertion. Keep `success_criteria` consistent with the assertions since it guides the model. Put any additional semantic requirements in `final_check`.
+> [!IMPORTANT]
+> Login detection can miss a form. Signed-in page content and form values may reach the configured provider. Keep credentials out of plans, protect the profile and results, and review [what the safeguards cover](docs/cli.md#boundaries) before using private sites.
 
-```json
-{
-  "goal": "Open the project license",
-  "success_criteria": "The project LICENSE file is open and shows the Apache License",
-  "assertions": [
-    {"type": "url_ends_with", "value": "/blob/main/LICENSE"},
-    {"type": "text_contains", "value": "Apache License"}
-  ]
-}
-```
+## Use it with your agent
 
-| Type | Fields and semantics |
-|---|---|
-| `url_equals`, `url_ends_with` | `value` compares the full URL or its suffix |
-| `url_param_equals` | `key` and `value` match the first decoded parameter exactly |
-| `text_contains` | `value` occurs in the captured rendered text, up to 12,000 characters for a navigation snapshot |
-| `element_visible` | Exact `role` and accessible `name` in the interactive snapshot. Offscreen controls can be included |
-| `field_equals`, `checked` | Unique `role` and `name` with a string or boolean `value`, respectively |
+Point your agent at [SKILL.md](skills/decision-browser/SKILL.md) or install the entire [skill folder](skills/decision-browser) in a compatible client. Keep this checkout available so the agent can run the CLI.
 
-## Benchmarks
+> Use $decision-browser to inspect vercel-labs/agent-browser on GitHub. Which license does it use, and what protocol does its skill use to control Chrome? Include evidence from each file.
 
-Run `npm run benchmark` for a deterministic browser fixture with no provider charge. Run [the GitHub task](benchmarks/plans/github.json) against an approved browser with the following command.
+## Documentation and development
 
-```sh
-node --experimental-strip-types benchmarks/runner.ts --case github --cdp 9222 --runs 10 --out results.json
-```
+- [How the decision loop works](docs/README.md) covers observation, action selection, verification, and recovery.
+- [CLI reference](docs/cli.md) covers sessions, adapters, plan syntax, screenshots, and configuration.
+- [Benchmark guide](docs/cli.md#benchmarks) explains how to repeat a trial and check the result independently.
+- [Roadmap](docs/roadmap.md) describes proposed research features.
 
-You can omit `--cdp` to launch a disposable browser, or set `DECISION_BENCH_CDP` to the browser endpoint. Pin `--model` and `DECISION_MIN_CONFIDENCE` when comparing runs. Other live plans include `github-license`, `github-releases`, `wikipedia` and `huggingface`. Check [the expected pages](benchmarks/cases/) for site changes before comparing results. Live plans send public page observations to the configured provider and set a $0.02 reported-spend budget per trial.
+Run `npm run check` for lint, formatting, strict TypeScript, and offline tests. Husky runs the same checks before each commit. Use `npm run smoke` to test the browser integration or `npm run benchmark` to measure the local fixture. Neither requires a provider key.
 
-Each trial uses a fresh pinned tab in the same profile. The timer spans the CLI process, excluding initial page setup and independent verification. Passing requires a done status, exact URL, expected rendered text and any required answer. Exit 2 indicates a failed trial. The report includes all attempted decision costs for completed trials, median and nearest-rank P95 latency, handoffs, false successes and recoveries. Browser timing includes snapshot, target validation and action times. Settling and model calls are timed separately. Setup failures stop the benchmark and preserve previously written trials.
+## License and credits
 
-## Boundaries
+Distributed under [PolyForm Noncommercial 1.0.0](LICENSE).
 
-- The default model is `typesafe/jev-1.16`. To follow new releases automatically, set `DECISION_MODEL=~typesafe/jev-latest`. Configure `DECISION_MODEL`, `DECISION_MAX_STEPS` (20 per leg), `DECISION_MAX_MS` (60000 per run), `DECISION_BUDGET_USD` (0.50 per run) and `DECISION_MIN_CONFIDENCE` (0.6). The step limit counts actions per leg. A final read-only verification can still consume time and tokens. Deadlines signal cancellation to providers and CLI processes. Actions already dispatched may still complete. Check the live page before retrying. Spend caps depend on provider-reported costs and may be exceeded by the last request.
-- URLs, labels, page excerpts and potentially form data go to the selected provider or adapter. Use non-sensitive pages and values. Comma-separated `DECISION_ALLOWED_DOMAINS` and `DECISION_BLOCKED_DOMAINS` restrict observations sent for decisions, starting URLs and known link destinations. They cannot prevent redirects or all browser network traffic. Treat plans as trusted input. Detailed traces are off unless you pass `--trace`. Keep output and traces private.
-- [The adapter](src/browser.ts) uses JSON batches over stdin. It refreshes the snapshot and checks the URL, reference, role, name and heading before target actions. Identical controls and changes between checking and acting can still cause mistakes. It supports clicks, text, Enter, native selection, scroll and waits. It observes URL changes and DOM mutations within bounded waits. Region maps, multi-tab orchestration and the standalone bulk assessment tool are outside this version.
-- [The navigator](src/core/navigator.ts) retains the upstream subgoal loop, shortlisting, validation, recovery, verification and handoffs. Its internal browser callback is implemented locally. The numeric tab ID is a placeholder for one active session.
-
-## Provenance
-
-Adapted from [alexandrelam/open-claude-in-chrome-jev at 3c96a28](https://github.com/alexandrelam/open-claude-in-chrome-jev/tree/3c96a287cb79863beb521a3af9cceba7960c92f7/host), including the Jev modules, supporting text and error helpers and navigator tests. The schema was trimmed to navigation, trace persistence made optional and provider diagnostics updated. This project carries the upstream [PolyForm Noncommercial 1.0.0 license](LICENSE). The CLI adapter was written for this project, inspired by [forvela/jev-agent-browser](https://github.com/forvela/jev-agent-browser).
+The navigation loop, supporting helpers, and navigator tests were adapted from [open-claude-in-chrome-jev at 3c96a28](https://github.com/alexandrelam/open-claude-in-chrome-jev/tree/3c96a287cb79863beb521a3af9cceba7960c92f7/host). This project narrows the schema to navigation, makes trace persistence optional, and updates provider diagnostics. The CLI adapter was written for this project, inspired by [forvela/jev-agent-browser](https://github.com/forvela/jev-agent-browser).

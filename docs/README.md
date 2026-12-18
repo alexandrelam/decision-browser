@@ -4,7 +4,7 @@ A parent agent such as Astra can delegate a sequence of browser actions in one c
 
 - [Run a multi-page research plan](research.md) and inspect the answers.
 - [Explore proposed features](roadmap.md) for DOM source records, persistence, iteration and conditional steps.
-- [Install and configure the CLI](../README.md#try-it) or read the [parent agent skill](../skills/decision-browser/SKILL.md).
+- [Install and configure the CLI](../README.md#quick-start) or read the [parent agent skill](../skills/decision-browser/SKILL.md).
 
 ## Who does what?
 
@@ -19,7 +19,7 @@ flowchart TD
     B -->|Answers, evidence and status| A
 ```
 
-**Astra** decides what the user needs, supplies permitted values and interprets the results. **decision-browser** owns the loop, checks proposed actions and tracks budgets. **Jev** is the default decision model through OpenRouter. You can [select another model, compatible endpoint or trusted adapter](../README.md#choose-a-decision-model).
+**Astra** decides what the user needs, supplies permitted values and interprets the results. **decision-browser** owns the loop, checks proposed actions and tracks budgets. **Jev** is the default decision model through OpenRouter. You can [select another model, compatible endpoint or trusted adapter](cli.md#choose-a-decision-model).
 
 **agent-browser** is a separate CLI installed as a project dependency. The [browser adapter](../src/browser.ts) sends JSON command batches over stdin. Both CLIs can address the same named session, so Astra can inspect or fix a blocker directly. The integration requires neither an MCP server nor a browser extension.
 
@@ -43,7 +43,7 @@ node --experimental-strip-types src/cli.ts --session repo-tour --decide --goal "
 npx --no-install agent-browser --session repo-tour snapshot -i
 ```
 
-Use `node --experimental-strip-types src/cli.ts --session repo-tour --close` to close this disposable session. For an existing Brave profile, follow the [attachment instructions](../README.md#attach-to-a-running-browser). With `--cdp` and a starting URL the CLI opens a dedicated pinned tab. Close only that tab by its target ID.
+Use `node --experimental-strip-types src/cli.ts --session repo-tour --close` to close this disposable session. For an existing Brave profile, follow the [attachment instructions](cli.md#attach-to-a-running-browser). With `--cdp` and a starting URL the CLI opens a dedicated pinned tab. Close only that tab by its target ID.
 
 ## From a plan to a browser action
 
@@ -73,7 +73,7 @@ flowchart TD
 2. **Decide.** The [navigation prompt](../src/prompts/navigation.ts) asks whether the goal is satisfied, which operation and target to choose, and whether the action looks sensitive. For example, the model can select the Releases link from the observed controls. Sometimes the same request also asks for the next subgoal's first decision, which the runner can reuse if valid.
 3. **Validate.** Check confidence, inputs, permissions and known destinations. Before acting on an element, refresh its context to catch stale references. The runner can retry recoverable failures or hand control back.
 4. **Execute.** The adapter supports clicking, entering supplied text, pressing Enter, selecting native options, scrolling and waiting. It waits for URL and DOM changes to settle within bounds, then observes again.
-5. **Verify and collect.** If supplied, [assertions](../README.md#deterministic-completion) define the entire completion condition. All must pass on one observation. They can finish a subgoal without a model call and the model cannot override a failure. Otherwise the runner evaluates the model's completion judgment. Questions collect information independently. A final check can catch a later action undoing an earlier one.
+5. **Verify and collect.** If supplied, [assertions](cli.md#deterministic-completion) define the entire completion condition. All must pass on one observation. They can finish a subgoal without a model call and the model cannot override a failure. Otherwise the runner evaluates the model's completion judgment. Questions collect information independently. A final check can catch a later action undoing an earlier one.
 
 See the [navigator](../src/core/navigator.ts) and [plan schema](../src/core/tools.ts) for the implementation.
 
