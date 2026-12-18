@@ -3,7 +3,7 @@
 A parent agent such as Astra can delegate a sequence of browser actions in one call. It specifies what to accomplish, how to recognize success and what to learn along the way. The CLI returns JSON for the parent to review and synthesize.
 
 - [Run a multi-page research plan](research.md) and inspect the answers.
-- [Explore proposed features](roadmap.md) for extraction, persistence, iteration and conditional steps.
+- [Explore proposed features](roadmap.md) for DOM source records, persistence, iteration and conditional steps.
 - [Install and configure the CLI](../README.md#try-it) or read the [parent agent skill](../skills/decision-browser/SKILL.md).
 
 ## Who does what?

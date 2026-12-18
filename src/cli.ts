@@ -10,6 +10,7 @@ import { provider } from "./provider.ts";
 async function main() {
   const { values: v } = parseArgs({
     options: {
+      "extraction-model": { type: "string" },
       model: { type: "string" },
       endpoint: { type: "string" },
       adapter: { type: "string" },
@@ -33,6 +34,7 @@ async function main() {
   --cdp PORT_OR_URL | --auto-connect   attach to a running browser (pins tab)
   --pin-tab  fail if the bound tab disappears
   --model ID  select a decision model (default OpenRouter Jev)
+  --extraction-model ID  select a model for value questions (default liquid/d1.2 with OpenRouter Jev)
   --endpoint BASE  compatible API base, excluding /decisions
   --adapter FILE  trusted local module exporting decide()
   --decide  propose one action on an existing session (single goal only)

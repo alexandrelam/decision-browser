@@ -168,7 +168,7 @@ await check("a head only offers targets its operation can act on", async () => {
     successCriteria: "s",
     values: {},
   });
-  eq(Object.keys(questions.text_target.criteria).join(), "e1", "only the field can be typed into");
+  eq(Object.keys(questions.text_target.criteria ?? {}).join(), "e1", "only the field can be typed into");
   assert(crit(questions.click_target).e2 && crit(questions.click_target).e3, "button and link are clickable");
   assert(!questions.select_target, "no head without a legal option");
 });
@@ -1649,7 +1649,7 @@ await check("a disabled Save is shown to the model but never offered as a target
     `Save missing from state: ${JSON.stringify(state.elements)}`,
   );
   assert(
-    !Object.values(questions.click_target.criteria).some((c) => c.includes("Save")),
+    !Object.values(questions.click_target.criteria ?? {}).some((c) => c.includes("Save")),
     "Save was offered as a click target",
   );
 });

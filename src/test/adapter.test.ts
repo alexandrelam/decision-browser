@@ -18,7 +18,7 @@ function fixture(capture?: Parameters<typeof browser>[1]) {
   }, capture);
   const act = (operation: string, value?: string) =>
     call("browser_act", { operation, value, ref: "e3", expect: { role: "textbox", name: "Search" } });
-  return { page, actions, act, screenshots: call.screenshots, observe: () => call("browser_snapshot", {}) };
+  return { call, page, actions, act, screenshots: call.screenshots, observe: () => call("browser_snapshot", {}) };
 }
 
 test("screenshots follow successful actions once and skip excluded pages", async () => {
@@ -94,7 +94,7 @@ import { provider } from "../provider.ts";
 test("legacy credentials still select the OpenRouter default", async () => {
   const { cfg } = await provider({}, { JEV_OPENROUTER_API_KEY: "test" });
   assert.equal(cfg.model, "typesafe/jev-1.16");
-  assert.equal(cfg.baseUrl, "https://openrouter.ai/api/alpha");
+  assert.equal(cfg.baseUrl, "https://openrouter.ai/api/v1");
   assert.equal(cfg.apiKey, "test");
 });
 test("custom API gets the selected model and no OpenRouter credential", async (t) => {
@@ -150,4 +150,80 @@ test("decision settings override legacy model settings and retain fallbacks", as
   assert.equal(cfg.model, "current");
   assert.equal(cfg.maxSteps, 7);
   assert.equal(cfg.maxMs, 12000);
+});
+import { navigate } from "../core/navigator.ts";
+
+test("route extraction separately and keep the final check, costs and valid values", async (t) => {
+  const models: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string, init: { body: string }) => {
+    assert.equal(url, "https://openrouter.ai/api/v1/decisions");
+    const { model, state, questions } = JSON.parse(init.body);
+    models.push(model);
+    if (model === "typesafe/jev-1.16") {
+      assert.ok(questions.verified);
+      assert.equal(questions.title, undefined);
+      return Response.json({ answers: { verified: { type: "noul", noul: 1 } }, usage: { cost: 0.01 } });
+    }
+    assert.equal(state, "Welcome");
+    assert.deepEqual(questions.title, { type: "extract_text", instructions: "title" });
+    const answers = {
+      title: { type: "extract_text", value: "Welcome", p_null: 0 },
+      amount: { type: "extract_number", value: 0 },
+      date: { type: "extract_date", value: "2026-03-01" },
+      names: { type: "multi_extract_text", value: ["Ada", "Dana"], confidences: [0.9, 1] },
+      missing: { type: "extract_text", value: null, guess: "ignored" },
+      bad: { type: "extract_date", value: "2026-02-31" },
+    };
+    return Response.json({ answers, model, usage: { cost: 0.02 } });
+  });
+  const { cfg, client } = await provider({}, { OPENROUTER_API_KEY: "test" });
+  const plan = planSchema.parse({
+    tabId: 1,
+    final_check: "Welcome",
+    questions: Object.entries({
+      title: "extract_text",
+      amount: "extract_number",
+      date: "extract_date",
+      names: "multi_extract_text",
+      missing: "extract_text",
+      bad: "extract_date",
+    }).map(([key, type]) => ({ key, type, question: key })),
+  });
+  const out = await navigate(fixture().call, client, cfg, plan);
+  assert.deepEqual(models, ["typesafe/jev-1.16", "liquid/d1.2"]);
+  assert.equal(out.status, "done");
+  assert.equal(client.totals.cost_usd, 0.03);
+  assert.equal(client.totals.resolved_model, models[0]);
+  assert.equal(client.totals.extraction_model, models[1]);
+  assert.deepEqual(out.answers?.title, { value: "Welcome", p_null: 0 });
+  assert.equal(out.answers?.amount?.value, 0);
+  assert.equal(out.answers?.date?.value, "2026-03-01");
+  assert.deepEqual(out.answers?.names, { value: ["Ada", "Dana"], confidences: [0.9, 1] });
+  assert.deepEqual(out.answers?.missing, { value: null });
+  assert.ok(out.answers?.bad?.error);
+});
+
+test("extraction-only leg uses the configured endpoint and reports errors", async (t) => {
+  const calls: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string, init: { body: string }) => {
+    calls.push(url + " " + JSON.parse(init.body).model);
+    return new Response("Unsupported field", { status: 400 });
+  });
+  const { cfg, client } = await provider(
+    { endpoint: "https://example.org/v1", model: "agent", "extraction-model": "reader" },
+    {},
+  );
+  const out = await navigate(fixture().call, client, cfg, {
+    tabId: 1,
+    subgoals: [
+      {
+        goal: "Read",
+        success_criteria: "Welcome",
+        assertions: [{ type: "text_contains", value: "Welcome" }],
+        questions: [{ type: "extract_text", key: "title", question: "title" }],
+      },
+    ],
+  });
+  assert.deepEqual(calls, ["https://example.org/v1/decisions reader"]);
+  assert.match(out.subgoals?.[0]?.answers?.title?.error ?? "", /400/);
 });

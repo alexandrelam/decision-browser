@@ -1,10 +1,11 @@
 import { assertionSchema } from "./verification.ts";
+import { extractionTypes } from "./types.ts";
 import { z } from "zod";
 
 // Questions supplied by the caller for a subgoal or the final page.
 const QUESTION = z.object({
   key: z.string().describe("Short identifier used in the results, e.g. good_deal."),
-  type: z.enum(["yes_no", "choice", "score"]),
+  type: z.enum(["yes_no", "choice", "score", ...extractionTypes]),
   question: z.string().describe("The question, stated fully — the model sees nothing else of your intent."),
   yes: z.string().optional().describe("yes_no: what counts as yes. Default 'Yes'."),
   no: z.string().optional().describe("yes_no: what counts as no. Default 'No'."),
@@ -80,7 +81,7 @@ const NAVIGATE_SHAPE = {
     .array(QUESTION)
     .optional()
     .describe(
-      'Your questions about the page the run ends on, answered by the model once every leg has finished (in the same request as final_check), and returned under `answers` as probabilities, each with `evidence`: the passage of the page it rests on, quoted verbatim. Use them for verification — "is the Enable switch off?", "does the list show the new item?" — instead of taking a screenshot or reading the page yourself. When a leg stops the run they are still answered, about the page it stopped on, and `answers_note` says so. With no `goal` or `subgoals`, the call only answers these about the current page.',
+      "Page judgments and typed extractions returned under `answers` for the last page reached. A questions-only plan reads the current page.",
     ),
   start_url: z.string().optional().describe("Navigate here before the first step. The loop itself can never navigate."),
   final_check: z

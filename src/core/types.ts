@@ -98,19 +98,31 @@ export interface Observation {
 export type ObservationResult = Observation | { error: string };
 
 /** A question in the Decisions API's shape. */
+export const extractionTypes = ["extract_text", "extract_number", "extract_date", "multi_extract_text"] as const;
+export type ExtractionType = (typeof extractionTypes)[number];
+export function isExtraction(q: { type: string }) {
+  return extractionTypes.some((t) => t === q.type);
+}
+export type ExtractedValue = string | number | string[] | null;
+export interface ExtractionAnswer {
+  error?: string;
+  value?: ExtractedValue;
+  p_null?: number;
+  confidences?: number[];
+}
 export interface DecisionQuestion {
-  type: "noul" | "choice" | "score";
+  type: ExtractionType | "noul" | "choice" | "score";
   instructions: string;
-  criteria: Record<string, string> | string[];
+  criteria?: Record<string, string> | string[];
 }
 
 export type DecisionQuestions = Record<string, DecisionQuestion>;
 
 /**
- * An answer, normalized so every type carries a comparable `confidence`.
+ * A normalized answer. Extraction confidence is optional.
  * Which of the other fields are set depends on `type`.
  */
-export interface Answer {
+export interface Answer extends ExtractionAnswer {
   type: string;
   raw?: unknown;
   confidence?: number;
@@ -145,6 +157,7 @@ export interface ClientTotals {
   cost_usd: number;
   budget_usd: number;
   resolved_model: string | null;
+  extraction_model?: string;
 }
 
 /** Asks the model one set of questions about one state. */
@@ -165,6 +178,7 @@ export interface DecisionConfig {
   apiKey: string;
   baseUrl: string;
   model: string;
+  extractionModel?: string;
   maxSteps: number;
   maxMs: number;
   minConfidence: number;
@@ -189,7 +203,7 @@ export type ExploreMode = "auto" | "always" | "never";
 /** A page question supplied by the caller. */
 export interface PageQuestion {
   key: string;
-  type: "yes_no" | "choice" | "score";
+  type: ExtractionType | "yes_no" | "choice" | "score";
   question: string;
   yes?: string | undefined;
   no?: string | undefined;
@@ -198,7 +212,7 @@ export interface PageQuestion {
 }
 
 /** One answer compacted for the caller to read. */
-export interface CompactAnswer {
+export interface CompactAnswer extends ExtractionAnswer {
   yes?: number;
   choice?: string | undefined;
   p?: number;

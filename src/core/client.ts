@@ -1,21 +1,6 @@
 import { setTimeout as sleep } from "node:timers/promises";
-// The only place in this repo that talks to a decision provider.
-//
-// Everything about the wire format lives behind decide(state, questions), so
-// when the /alpha/ Decisions endpoint changes shape — it is alpha, it will —
-// there is exactly one file to fix and one contract test to re-record.
-//
-// Wire format (verified 2026-09-25):
-//   POST {baseUrl}/decisions
-//   { model, state, questions: { <key>: { type, instructions, criteria } } }
-// Answers come back keyed by the same question keys:
-//   noul   -> { type: "noul", noul: 0.98 }
-//   choice -> { type: "choice", choice, probabilities: {...}, confidence }
-//   score  -> { type: "score", score, legend, probabilities, confidence }
-// Questions in one request are evaluated in parallel, so a step asks all four
-// of its questions in a single round trip. Output tokens are free; only input
-// is billed, and usage.cost gives the exact figure in USD.
-
+import { z } from "zod";
+import { extractionTypes, isExtraction } from "./types.ts";
 import type {
   Answer,
   Answers,
@@ -26,6 +11,29 @@ import type {
   DecisionQuestions,
   DecisionUsage,
 } from "./types.ts";
+
+const probability = z.number().min(0).max(1);
+const extraction = z
+  .object({
+    type: z.enum(extractionTypes),
+    value: z.union([z.string(), z.number().finite(), z.array(z.string())]).nullable(),
+    confidence: probability.optional(),
+    p_null: probability.optional(),
+    confidences: z.array(probability).optional(),
+  })
+  .refine(({ type, value, confidences }) => {
+    if (value === null) return true;
+    switch (type) {
+      case "extract_text":
+        return typeof value === "string";
+      case "extract_number":
+        return typeof value === "number";
+      case "multi_extract_text":
+        return Array.isArray(value) && (!confidences || confidences.length === value.length);
+      case "extract_date":
+        return z.string().date().safeParse(value).success;
+    }
+  });
 
 export class DecisionError extends Error {
   status: number | null;
@@ -152,12 +160,16 @@ export type Adapter = (
   options: { signal?: AbortSignal | undefined },
 ) => Promise<DecisionsResponse>;
 
-export type ClientConfig = Pick<DecisionConfig, "provider" | "apiKey" | "baseUrl" | "model" | "budgetUsd">;
+export type ClientConfig = Pick<
+  DecisionConfig,
+  "provider" | "apiKey" | "baseUrl" | "model" | "extractionModel" | "budgetUsd"
+>;
 
 export function createClient(
   cfg: ClientConfig,
   { fetchImpl = globalThis.fetch, adapter }: { fetchImpl?: FetchLike; adapter?: Adapter } = {},
 ): DecisionClient {
+  let resolvedExtraction: string | undefined;
   const state = { spentUsd: 0, requests: 0, inputTokens: 0, resolvedModel: null as string | null };
 
   async function post(body: DecisionRequest, signal: AbortSignal | undefined): Promise<DecisionsResponse | null> {
@@ -198,7 +210,11 @@ export function createClient(
       throw new BudgetExceeded(state.spentUsd, cfg.budgetUsd);
     }
 
-    const body = { model: cfg.model, state: stateArg, questions };
+    const extracting = Object.values(questions).some(isExtraction);
+    if (extracting && !Object.values(questions).every(isExtraction))
+      throw new DecisionError("Send extraction questions separately from judgments");
+    const model = extracting ? (cfg.extractionModel ?? cfg.model) : cfg.model;
+    const body = { model, state: stateArg, questions };
     const started = Date.now();
 
     let json: DecisionsResponse | null;
@@ -218,36 +234,56 @@ export function createClient(
       typeof usage["cost"] === "number" && Number.isFinite(usage["cost"]) && usage["cost"] >= 0 ? usage["cost"] : 0;
     state.spentUsd += cost;
     state.inputTokens += Number(usage["input_tokens"] ?? usage["prompt_tokens"] ?? 0) || 0;
-    state.resolvedModel = json?.model || cfg.model;
+    const resolved = json?.model || model;
+    if (extracting) resolvedExtraction = resolved;
+    else state.resolvedModel = resolved;
 
     const answers: Answers = {};
     // Tolerate both {answers:{...}} and a bare answers object at the top level:
-    // the endpoint is alpha, and this is the one shape change cheap to absorb.
+    // Custom adapters can return either shape.
     const wrapped = Boolean(json && typeof json.answers === "object" && json.answers);
     const rawAnswers = wrapped ? json?.answers : json;
-    for (const [key, val] of Object.entries(rawAnswers || {})) {
-      // Only the bare shape mixes answers with the response's own fields. In
-      // the wrapped shape every key is a question, and skipping these there
-      // silently dropped a page question the caller had keyed "model".
-      if (!wrapped && (key === "usage" || key === "model" || key === "id")) continue;
-      const norm = normalizeAnswer(val);
-      if (!norm) continue;
-      const probabilities = [norm.noul, norm.confidence, ...Object.values(norm.probabilities ?? {})];
-      if (probabilities.some((p) => p !== undefined && (!Number.isFinite(p) || p < 0 || p > 1)))
-        throw new DecisionError("Invalid decision probability for " + key);
-      answers[key] = norm;
-    }
+    if (!extracting) {
+      for (const [key, val] of Object.entries(rawAnswers || {})) {
+        // Only the bare shape mixes answers with the response's own fields. In
+        // the wrapped shape every key is a question, and skipping these there
+        // silently dropped a page question the caller had keyed "model".
+        if (!wrapped && (key === "usage" || key === "model" || key === "id")) continue;
 
+        const norm = normalizeAnswer(val);
+        if (!norm) continue;
+        const probabilities = [norm.noul, norm.confidence, ...Object.values(norm.probabilities ?? {})];
+        if (probabilities.some((p) => p !== undefined && (!Number.isFinite(p) || p < 0 || p > 1)))
+          throw new DecisionError("Invalid decision probability for " + key);
+        answers[key] = norm;
+      }
+    } else {
+      for (const [key, q] of Object.entries(questions)) {
+        const parsed = extraction.safeParse(rawAnswers?.[key]);
+        if (!parsed.success || parsed.data.type !== q.type) {
+          answers[key] = { type: q.type, error: "Missing or invalid extraction for " + key };
+          continue;
+        }
+        const { type, value, confidence, confidences, p_null } = parsed.data;
+        answers[key] = {
+          type,
+          value,
+          ...(confidence !== undefined ? { confidence } : {}),
+          ...(confidences ? { confidences } : {}),
+          ...(p_null !== undefined ? { p_null } : {}),
+        };
+      }
+    }
     // Never interpret absent safety answers from a new provider as permission.
     for (const prefix of ["", "next_"]) {
-      if (!questions[prefix + "sensitive"] || !answers[prefix + "operation"]) continue;
+      if (extracting || !questions[prefix + "sensitive"] || !answers[prefix + "operation"]) continue;
       const risk = answers[prefix + "sensitive"]?.noul;
       if (risk === undefined || !Number.isFinite(risk) || risk < 0 || risk > 1)
         throw new DecisionError("Missing or invalid sensitivity probability");
     }
 
     const fullUsage: DecisionUsage = { ...usage, cost };
-    return { answers, usage: fullUsage, model: state.resolvedModel, ms, raw: json };
+    return { answers, usage: fullUsage, model: resolved, ms, raw: json };
   };
 
   return {
@@ -259,6 +295,7 @@ export function createClient(
         cost_usd: Number(state.spentUsd.toFixed(6)),
         budget_usd: cfg.budgetUsd,
         resolved_model: state.resolvedModel,
+        ...(resolvedExtraction ? { extraction_model: resolvedExtraction } : {}),
       };
     },
   };

@@ -60,8 +60,45 @@ Each question needs a short unique key within its group and enough context to st
 | `yes_no` | Ask one factual question. Optionally define `yes` and `no`. | `yes` is a probability. A value near 0.5 signals uncertainty. |
 | `choice` | Supply at least two named `options`. Include an unknown option when information may be missing. | Inspect `choice`, its probability `p` and any `runner_up`. |
 | `score` | Supply at least two ordered `scale` labels from low to high. | Read `score`, `confidence` and the label when present. |
+| `extract_text` | Name one field such as an invoice ID. | Read the string in `value`. |
+| `extract_number` | Specify the quantity and unit. | Read the number in `value`, including zero. |
+| `extract_date` | Identify which date to read. | Expect `YYYY-MM-DD` in `value`. |
+| `multi_extract_text` | Describe the items to collect on this page. | Read the string array in `value`. |
 
-The runner numbers passages in the captured text and asks the model which passage supports each answer. It can return that passage as `evidence`. Text is bounded, so missing evidence may mean the relevant section was outside the excerpt. For exact prices, IDs, commands or URLs, inspect the source directly with agent-browser. A yes/no answer about installation instructions only establishes whether the model saw them.
+### Extract values from the current page
+
+```json
+{
+  "questions": [
+    {
+      "key": "invoice",
+      "type": "extract_text",
+      "question": "Invoice ID"
+    },
+    {
+      "key": "total",
+      "type": "extract_number",
+      "question": "Total in USD"
+    },
+    {
+      "key": "date",
+      "type": "extract_date",
+      "question": "Invoice date"
+    },
+    {
+      "key": "contacts",
+      "type": "multi_extract_text",
+      "question": "Names of contacts"
+    }
+  ]
+}
+```
+
+With OpenRouter Jev, requesting any of these fields sends up to 6,000 characters of rendered page text to `liquid/d1.2` in one additional request per question group. Use `--extraction-model ID` or `DECISION_EXTRACTION_MODEL` to choose another compatible model. Other navigation models, custom endpoints and local adapters use their selected model unless overridden. Both requests share the same time and cost limits.
+
+Treat returned text as untrusted data. A null `value` means the model found no answer in the excerpt. Check each field for `error` even when navigation succeeds. Optional `p_null` estimates the probability of absence. List entries may have individual `confidences`. Verify exact values against the source, especially when text may have been cut off.
+
+For judgment questions, the runner numbers passages in the captured text and asks the model which passage supports each answer. It can return that passage as `evidence`. Text is bounded, so missing evidence may mean the relevant section was outside the excerpt. For exact prices, IDs, commands or URLs, inspect the source directly with agent-browser. A yes/no answer about installation instructions only establishes whether the model saw them.
 
 ## Read the result
 

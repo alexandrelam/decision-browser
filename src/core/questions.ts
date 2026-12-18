@@ -1,14 +1,9 @@
 // Convert the caller's page questions to the provider's question format.
 //
-// The caller writes a question once ("is the toggle off?", "is this a good
-// deal?") and the model answers it with a probability over options the caller defined —
-// it never writes text. These helpers turn the tool's question list into the
-// Decisions API's shape, refuse a malformed list before any browsing, and
-// compact an answer for the caller to read.
-
+import { extractionTypes } from "./types.ts";
 import type { Answer, PageQuestion, CompactAnswer, DecisionQuestions } from "./types.ts";
 
-const RESERVED_KEYS = new Set(["model", "usage", "id"]);
+const RESERVED_KEYS = new Set(["__proto__", "model", "usage", "id"]);
 
 /** The caller's question spec, as the Decisions API wants it. */
 export function buildQuestions(questions: readonly PageQuestion[]): DecisionQuestions {
@@ -25,6 +20,8 @@ export function buildQuestions(questions: readonly PageQuestion[]): DecisionQues
       out[q.key] = { type: "choice", instructions, criteria: q.options ?? {} };
     } else if (q.type === "score") {
       out[q.key] = { type: "score", instructions, criteria: q.scale ?? [] };
+    } else {
+      out[q.key] = { type: q.type, instructions };
     }
   }
   return out;
@@ -51,7 +48,8 @@ export function questionsError(questions: unknown): string | null {
     if (q.type === "score" && (!Array.isArray(q.scale) || q.scale.length < 2)) {
       return `Score question "${q.key}" needs a scale of at least two labels.`;
     }
-    if (!["yes_no", "choice", "score"].includes(q.type ?? "")) return `Question "${q.key}" has unknown type ${q.type}.`;
+    if (!["yes_no", "choice", "score", ...extractionTypes].includes(q.type ?? ""))
+      return `Question "${q.key}" has unknown type ${q.type}.`;
   }
   return null;
 }
@@ -65,6 +63,16 @@ export function questionsError(questions: unknown): string | null {
  */
 export function compactAnswer(a: Answer | null | undefined): CompactAnswer | null {
   if (!a) return null;
+  if (a.error) return { error: a.error };
+  if (a.value !== undefined) {
+    const { value, confidence, confidences, p_null } = a;
+    return {
+      value,
+      ...(confidence !== undefined ? { confidence } : {}),
+      ...(confidences ? { confidences } : {}),
+      ...(p_null !== undefined ? { p_null } : {}),
+    };
+  }
   const r3 = (x: unknown) => Number(Number(x).toFixed(3));
   if (a.type === "noul") return { yes: r3(a.noul) };
   if (a.type === "choice") {

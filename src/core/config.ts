@@ -17,7 +17,7 @@ const DEFAULTS: {
   explore_leaf_chars: number;
 } = {
   provider: "openrouter",
-  openrouter_base_url: "https://openrouter.ai/api/alpha",
+  openrouter_base_url: "https://openrouter.ai/api/v1",
   // Pin the release so new Jev versions don't silently change navigation behavior.
   model: "typesafe/jev-1.16",
   max_steps: 20,

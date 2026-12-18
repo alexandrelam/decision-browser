@@ -30,6 +30,7 @@ import { EVIDENCE_SUFFIX, splitPassages, numberedText, evidenceQuestions, pickEv
 import { createTrace } from "./trace.ts";
 import { BudgetExceeded } from "./client.ts";
 import { errorMessage } from "../errors.ts";
+import { isExtraction } from "./types.ts";
 import type { Operation } from "./actions.ts";
 import type { Shortlist } from "./shortlist.ts";
 import type { Trace, TraceUsage } from "./trace.ts";
@@ -1090,7 +1091,11 @@ async function answerOnPage(
   ctx: RunContext,
   trace: Trace,
   tabId: number,
-  { questions, finalCheck, leg }: { questions: PageQuestion[] | null; finalCheck: string | null; leg?: number },
+  {
+    questions: allQuestions,
+    finalCheck,
+    leg,
+  }: { questions: PageQuestion[] | null; finalCheck: string | null; leg?: number },
 ): Promise<{
   answers: Record<string, CompactAnswer | null> | null;
   verified: number | null;
@@ -1107,18 +1112,22 @@ async function answerOnPage(
   const decide: Decide = async (state, qs) => {
     return await client.decide(state, qs);
   };
-  const intent = [finalCheck ? `Check whether: ${finalCheck}` : "", ...(questions ?? []).map((q) => q.question)]
+  const fields = allQuestions?.filter(isExtraction) ?? [];
+  const judgments = allQuestions?.filter((q) => !isExtraction(q));
+  const questions = judgments?.length ? judgments : null;
+  const intent = [finalCheck ? `Check whether: ${finalCheck}` : "", ...(allQuestions ?? []).map((q) => q.question)]
     .filter(Boolean)
     .join(" ");
   const graph = obs.regions
     ? buildGraph(obs.regions, obs.allRows, { title: obs.title, truncated: Boolean(obs.mapTruncated) })
     : null;
-  const readOpts = { questions, intent, mode: ctx.explore, ...exploreSettings(cfg) };
+  const readOpts = { questions: allQuestions, intent, mode: ctx.explore, ...exploreSettings(cfg) };
   let page: PageReading | null = graph ? await readForQuestions(decide, graph, readOpts) : null;
 
   // The rows the questions name, when the page has more than fit.
   const rows = prefilter(obs.rows, { goal: intent, limit: cfg.maxRows, pageUrl: obs.url }).rows;
   const ask = async (text: string): Promise<{ got: Answers; passages: string[] }> => {
+    if (!questions && !finalCheck) return { got: {}, passages: [] };
     const passages = questions ? splitPassages(text) : [];
     const decisionQuestions: DecisionQuestions = {};
     if (questions) {
@@ -1177,6 +1186,18 @@ async function answerOnPage(
         if (quote) answer.evidence = quote;
       }
       answers[q.key] = answer;
+    }
+  }
+  if (fields.length) {
+    answers ??= {};
+    try {
+      const result = await decide(
+        page?.text ?? obs.visibleText?.slice(0, ANSWER_TEXT_CHARS) ?? obs.excerpt,
+        buildQuestions(fields),
+      );
+      for (const field of fields) answers[field.key] = compactAnswer(result.answers[field.key]);
+    } catch (err) {
+      for (const field of fields) answers[field.key] = { error: errorMessage(err) };
     }
   }
   const verified = finalCheck ? (got["verified"]?.noul ?? 0) : null;
@@ -1448,7 +1469,7 @@ export async function navigate(
   // leg had just set. One question against the whole intended end state is the
   // only thing that catches it.
   //
-  // The caller's own questions ride in the same request. They are how a task ends
+  // The caller's judgments ride in the same request. They are how a task ends
   // in verification without the caller reading the page: "is the Enable switch
   // off?" was thirteen manual calls in the audited run. final_check only
   // judges a run that claims to be done. The questions are answered whatever

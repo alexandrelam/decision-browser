@@ -35,7 +35,7 @@ Run `npm run check` to check lint rules, formatting, strict TypeScript and offli
 
 Run `npm run demo` to exercise the full browser loop locally with the [deterministic fixture adapter](examples/fixture.mjs). It uses no key and only understands the test site.
 
-For OpenRouter Decisions, use `--model ID` or `DECISION_MODEL`. For another compatible service, provide the base URL without the final `/decisions` path. The client sends a POST with `{model, state, questions}`. Custom endpoints use only `DECISION_API_KEY` when set. HTTPS is required outside loopback. You can also set `DECISION_BASE_URL`.
+For OpenRouter Decisions v1, use `--model ID` or `DECISION_MODEL`. For another compatible service, provide the base URL without the final `/decisions` path. The client sends a POST with `{model, state, questions}`. Custom endpoints use only `DECISION_API_KEY` when set. HTTPS is required outside loopback. You can also set `DECISION_BASE_URL`.
 
 ```sh
 node --experimental-strip-types src/cli.ts --endpoint http://localhost:9000/v1 --model my-model --url https://example.com --goal "Check the heading"
@@ -43,7 +43,9 @@ node --experimental-strip-types src/cli.ts --endpoint http://localhost:9000/v1 -
 
 For a different API or local model, use `--adapter ./my-adapter.mjs --model my-model` instead of an endpoint. Only load trusted code. The adapter runs inside Node with access to the environment. Export an async `decide({model, state, questions}, {signal})` function that translates the request and returns `{answers, model, usage:{cost, input_tokens}}`. Budget tracking depends on accurate USD cost reporting.
 
-Each question has instructions, criteria and a type. Return answers keyed by the same identifiers, including any speculative `next_` questions. For `choice` return `{choice, confidence}` using an offered key. For `noul` return `{noul: probability}` between 0 and 1. For `score` return `{score, confidence}`. Include sensitivity probabilities for proposed operations. See [the client contract](src/core/client.ts).
+Use [typed page questions](docs/research.md#extract-values-from-the-current-page) for text, numbers, dates and lists of strings. With OpenRouter Jev, these send page text separately to `liquid/d1.2` by default. Override with `--extraction-model ID`. The response reports `usage.extraction_model`. For adapters, extraction requests carry plain text state and expect `{type, value}` per field.
+
+Each question has instructions, optional criteria and a type. Return answers keyed by the same identifiers, including any speculative `next_` questions. For `choice` return `{choice, confidence}` using an offered key. For `noul` return `{noul: probability}` between 0 and 1. For `score` return `{score, confidence}`. Include sensitivity probabilities for proposed operations. See [the client contract](src/core/client.ts).
 
 The legacy key `JEV_OPENROUTER_API_KEY` still works. Existing `JEV_*` loop settings remain fallbacks for `DECISION_*`. Timing is now reported as `decision_ms`. Use `--session jev-runner` to access a session started under the old default.
 

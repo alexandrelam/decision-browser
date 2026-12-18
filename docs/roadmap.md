@@ -20,7 +20,7 @@ A question like “Is rent below €1,500?” fits a yes/no decision. “What is
 
 Let the model select an observed passage or element. Have the runner read the original text or link, parse the requested type and preserve the source. If a listing shows both rent and deposit and the distinction is unclear, return an unresolved field. Keep free-form summaries with Astra.
 
-**Today**, Astra can use agent-browser directly for exact extraction in the same session.
+**Today**, [typed questions](research.md#extract-values-from-the-current-page) return model-extracted values. Reading exact DOM values with source records remains a proposal.
 
 ## 2. Save findings as they arrive
 

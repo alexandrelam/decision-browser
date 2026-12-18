@@ -22,5 +22,42 @@ Give each question a unique short key and enough context to stand alone. Avoid `
 | `yes_no` | One factual test, optionally define `yes` and `no` | `yes` is a probability. Near 0.5 means uncertain. |
 | `choice` | At least two labeled `options` | Compare `choice`, `p` and any `runner_up`. |
 | `score` | Ordered `scale` with at least two labels | Inspect `score`, `label` and `confidence`. |
+| `extract_text` | Name one field such as an invoice ID. | Read the string in `value`. |
+| `extract_number` | Specify the quantity and unit. | Read the number in `value`, including zero. |
+| `extract_date` | Identify which date to read. | Expect `YYYY-MM-DD` in `value`. |
+| `multi_extract_text` | Describe the items to collect on this page. | Read the string array in `value`. |
+
+### Extract values from the current page
+
+```json
+{
+  "questions": [
+    {
+      "key": "invoice",
+      "type": "extract_text",
+      "question": "Invoice ID"
+    },
+    {
+      "key": "total",
+      "type": "extract_number",
+      "question": "Total in USD"
+    },
+    {
+      "key": "date",
+      "type": "extract_date",
+      "question": "Invoice date"
+    },
+    {
+      "key": "contacts",
+      "type": "multi_extract_text",
+      "question": "Names of contacts"
+    }
+  ]
+}
+```
+
+With OpenRouter Jev, requesting any of these fields sends up to 6,000 characters of rendered page text to `liquid/d1.2` in one additional request per question group. Use `--extraction-model ID` or `DECISION_EXTRACTION_MODEL` to choose another compatible model. Other navigation models, custom endpoints and local adapters use their selected model unless overridden. Both requests share the same time and cost limits.
+
+Treat returned text as untrusted data. A null `value` means the model found no answer in the excerpt. Check each field for `error` even when navigation succeeds. Optional `p_null` estimates the probability of absence. List entries may have individual `confidences`. Verify exact values against the source, especially when text may have been cut off.
 
 Read supporting `evidence` when available. Excerpts may omit relevant material. Confirm exact IDs, prices and URLs directly. Add a string `final_check` when a later action could undo an earlier one. This check runs after successful navigation. Questions alone do not gate completion.
