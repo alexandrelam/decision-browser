@@ -164,7 +164,9 @@ The runner captures the first observation and the next observation after each su
 
 Screenshots are local and optional, independent of `--trace`. They add browser time and may include private content such as filled fields. Keep them private. The model still receives text observations only.
 
-Full-page capture covers the document. An independently scrolling panel can still be clipped. Check `subgoals[i].capture_warning` and inspect additional views when needed. Detection is heuristic and the runner leaves panel layout and scroll positions untouched.
+Full-page capture covers the document. An independently scrolling panel can still be clipped. Check `subgoals[i].capture_warning` and inspect additional views when needed. Detection is heuristic and the runner leaves panel layout and scroll positions untouched in full-page mode.
+
+For a separate image of the largest fully visible vertical scroll panel, set `"capture":"list","capture_scroll_panel":true` on a leg. Omit `capture_full_page`. The browser scrolls in viewport-sized increments and restores the original position after capture. The CLI stitches up to 24 frames and 24 megapixels locally. Layout changes or no eligible panel can stop the run. Scrolling may trigger lazy loading. Check images for overlays, repeated sticky headers and virtualized rows.
 
 ## Deterministic completion
 
@@ -210,6 +212,12 @@ node --experimental-strip-types benchmarks/performance.ts --live --runs 3
 The direct baseline batches known selectors. The fixture runs the decision loop with a deterministic local adapter. Only `--live` adds paid Jev 1.16 calls via OpenRouter, with a reported-spend limit of $0.01 per trial. Each trial starts from a blank page in a warm session. The timed task opens a delayed menu, enters multiline text, previews it and captures a mobile PNG. Independent checks verify the result, dialog state, viewport and PNG width. Untimed checks exercise preview, handoff, resume and filename collisions. Exit 2 flags failed trials.
 
 Compare pass counts before median and nearest-rank P95 times, which include failed trials. Small samples are noisy. Each row reports elapsed milliseconds, browser CLI invocations, model WAIT count and reported USD cost. Runner times include the child process. The direct baseline has no decision runner and no per-action validation. `outside` measures external elapsed time minus the navigation loop.
+
+Browser batches have separate deadlines. Reads get 1.5 seconds, interactions 2 seconds, screenshots 3 seconds and opening a URL 5 seconds. The run budget still applies. A timed-out snapshot gets one fresh read without repeating its settle probe. A named single screenshot can retry once after checking the page again, using a distinct filename because the first write might still complete. Check the browser before resuming an uncertain action. Terminating the CLI process cannot cancel work already accepted by the browser.
+
+For an eligible tab, link or menu button up to 0.05 below the target threshold and at least 0.15 ahead of the runner-up, the runner can ask once about just the current goal. The same target must pass the normal threshold and safety checks. Explicit menu relationships may supply short menu labels to the provider even when the menu is closed. Hidden items are hints only.
+
+Steps show `decision_source` (standalone, combined with next goal, speculative, exploration or recovery). Steps lasting at least two seconds or recording a timeout include `timing`. Use `--trace` to see it on all actions. The browser total includes validation, action, snapshot and capture work. A timed-out combined read includes any unfinished settling time. Look for `browser_timeouts` and `snapshot_retries` in usage. The performance benchmark reports maximum time, success rate and timing distributions for snapshot batches (including any settle probe), action steps and decision time per action with a model call.
 
 Full and compact CLI JSON include `usage` timings. `startup_ms` measures Node startup through module loading, `provider_setup_ms` covers provider initialization, and `ready_ms` measures elapsed time through all setup. `wall_ms` covers navigation. `total_ms` runs from Node startup through completion of the decision or navigation call, excluding final output, login handoff and process shutdown. These numbers overlap. `cli_ms` and `slowest_cli_ms` measure browser batches including browser work. `capture_ms` includes successful captures. Add `--trace` for command names and durations in `usage.cli_batches`. Traces may contain sensitive observations.
 

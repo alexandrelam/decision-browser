@@ -393,6 +393,67 @@ function fakeClient(script: Scripted[]): FakeClient {
   };
 }
 
+await check("counts use distinct observed refs including disabled controls, with no decisions", async () => {
+  const b = fakeBrowser({
+    rows: [
+      row({ role: "combobox" }),
+      row({ role: "combobox", ref: "ref_2", disabled: true }),
+      row({ role: "button", ref: "ref_3" }),
+    ],
+  });
+  b.state.truncated = true;
+  const c = fakeClient([]);
+  const out = await navigate(b.callTool, c, CFG, {
+    tabId: 1,
+    questions: [{ type: "count", role: "combobox", key: "fields" }],
+  });
+  eq(out.answers?.fields?.value, 2, "count");
+  eq(out.answers?.fields?.truncated, true, "coverage");
+  eq(c.seen.length, 0, "no provider");
+});
+for (const mode of ["confirmed", "different", "sensitive", "tie", "low", "unconfirmed"]) {
+  await check("near-threshold menu decision " + mode, async () => {
+    const b = fakeBrowser({
+      rows: [
+        row({ role: "tab", name: "More", menu: ["Loans"], popup: "menu" }),
+        row({ role: "tab", ref: "ref_2", name: "Catalog" }),
+      ],
+      onClick: (s) => {
+        s.url = "https://app.test/loans";
+      },
+    });
+    const p = mode === "low" ? 0.49 : 0.58;
+    const c = fakeClient([
+      {
+        operation: choice("CLICK", 1),
+        click_target: choice("e1", p, { e1: p, e2: mode === "tie" ? 0.46 : 0.37 }),
+        sensitive: noul(mode === "sensitive" ? 1 : 0),
+        satisfied: notYet,
+      },
+      {
+        operation: choice("CLICK", 1),
+        click_target: choice(mode === "different" ? "e2" : "e1", mode === "unconfirmed" ? 0.58 : 1),
+        sensitive: noul(0),
+        satisfied: notYet,
+      },
+      { operation: choice("DONE", 1), satisfied: noul(1) },
+    ]);
+    const out = await navigate(b.callTool, c, CFG, {
+      tabId: 1,
+      goal: "Open Loans",
+      success_criteria: "Loans visible",
+      explore: "never",
+      min_confidence: 0.6,
+    });
+    eq(out.status, mode === "confirmed" ? "done" : "needs_help", String(out.reason));
+    eq(b.calls.filter((a) => a.name === "browser_act").length, mode === "confirmed" ? 1 : 0, "clicks");
+    assert(c.seen[0].state.elements?.[0].includes("Loans"), "menu hint");
+    if (mode === "confirmed") {
+      eq(out.steps?.[0].decision_source, "recovery", "source");
+      assert(out.steps?.[0].timing, "timing");
+    } else eq(c.seen.length, mode === "different" || mode === "unconfirmed" ? 2 : 1, "attempts");
+  });
+}
 await check("a click then a confirmed DONE returns done with the steps taken", async () => {
   const browser = fakeBrowser({
     rows: [row({ ref: "ref_1", role: "link", name: "Invoices", href: "https://app.test/inv" })],
@@ -1100,6 +1161,8 @@ await check("a finished leg hands the next leg its first action, saving a reques
   eq(out.status, "done", `reason: ${out.reason}`);
   eq(client.seen.length, 3, "3 requests, not 4");
   eq(clicks, 2, "both legs acted");
+  eq(out.steps?.[0].decision_source, "standalone", "initial action");
+  eq(out.steps?.[1].decision_source, "speculative", "next action");
   eq(out.subgoals![1].steps.length, 1, "the carried action is the second leg's step");
   assert(!client.seen[0].questions.next_operation, "not before the leg has acted");
   assert(client.seen[1].questions.next_operation, "a non-final leg asks the next leg's questions once it has acted");

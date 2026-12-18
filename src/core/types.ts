@@ -48,6 +48,8 @@ export interface Row {
   value: string;
   type: string;
   section: string;
+  popup?: string | undefined;
+  menu?: string[] | undefined;
   expanded?: Flag;
   checked?: Flag;
   selected?: Flag;
@@ -209,8 +211,9 @@ export type ExploreMode = "auto" | "always" | "never";
 /** A page question supplied by the caller. */
 export interface PageQuestion {
   key: string;
-  type: ExtractionType | "yes_no" | "choice" | "score";
-  question: string;
+  type: ExtractionType | "yes_no" | "choice" | "score" | "count";
+  role?: string | undefined;
+  question?: string | undefined;
   yes?: string | undefined;
   no?: string | undefined;
   options?: Record<string, string> | undefined;
@@ -219,6 +222,9 @@ export interface PageQuestion {
 
 /** One answer compacted for the caller to read. */
 export interface CompactAnswer extends ExtractionAnswer {
+  method?: "observed_elements";
+  scope?: "current_snapshot";
+  truncated?: boolean;
   fallback?: "extract_text";
   warning?: string;
   yes?: number;

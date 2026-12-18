@@ -18,7 +18,18 @@ type Meta = {
   scroll: { y: number; height: number; viewport: number };
   selects: { name: string; options: RowOption[] }[];
 };
-type Tree = { snapshot: string; origin?: string; refs?: Record<string, { role: string; name?: string }> };
+type Tree = {
+  truncated?: boolean;
+  snapshot: string;
+  origin?: string;
+  refs?: Record<string, { role: string; name?: string }>;
+};
+export class BrowserTimeout extends Error {}
+export function timeoutFor(commands: string[][]) {
+  if (commands.some(([op]) => op === "open")) return 5000;
+  if (commands.some(([op]) => op === "screenshot")) return 3000;
+  return commands.every(([op]) => ["snapshot", "get", "eval"].includes(op)) ? 1500 : 2000;
+}
 type Batch = (commands: string[][]) => Promise<unknown[]>;
 export type Connection = { cdp?: string; autoConnect?: boolean; pinTab?: boolean; profile?: string; headed?: boolean };
 export function flags(session: string, opts: Connection = {}) {
@@ -49,14 +60,19 @@ export function transport(session: string, opts: Connection = {}): Batch {
   const env = browserEnv();
   return (commands) =>
     new Promise((resolve, reject) => {
-      const signal = runSignal();
+      const parent = runSignal();
+      const ms = timeoutFor(commands);
+      const timer = AbortSignal.timeout(ms);
+      const signal = parent ? AbortSignal.any([parent, timer]) : timer;
       signal?.throwIfAborted();
       const child = execFile(
         file,
         [...args, ...argv, "batch", "--json", "--omit-command", "--bail"],
-        { env, signal, windowsHide: true, timeout: 30000, maxBuffer: 16 * 1024 * 1024 },
+        { env, signal, windowsHide: true, maxBuffer: 16 * 1024 * 1024 },
         (err, stdout, stderr) => {
           try {
+            if (timer.aborted && !parent?.aborted)
+              throw new BrowserTimeout("Browser batch timed out after " + ms + "ms");
             const rows = JSON.parse(stdout || "null");
             if (!Array.isArray(rows)) throw Error(rows?.error || stderr || err?.message || "Empty CLI response");
             const failure = rows.find((row: { success: boolean }) => !row.success);
@@ -130,6 +146,21 @@ function pageDetails(limit: number) {
       const name = (label(el) || (input ? el.labels?.[0]?.innerText || el.placeholder : el.innerText) || el.title || "")
         .replace(/\s+/g, " ")
         .trim();
+      const popup = el.getAttribute("aria-haspopup");
+      const expanded = el.getAttribute("aria-expanded");
+      const menu = el
+        .getAttribute("aria-controls")
+        ?.split(/\s+/)
+        .slice(0, 4)
+        .flatMap((id) => {
+          const group = document.getElementById(id);
+          if (!group?.matches("[role=menu],[role=menubar],[role=tablist]")) return [];
+          return Array.from(group.querySelectorAll("[role^=menuitem],[role=tab],a[href]"))
+            .slice(0, 8)
+            .map((item) => (label(item) || item.textContent || "").replace(/\s+/g, " ").trim().slice(0, 60))
+            .filter(Boolean);
+        })
+        .slice(0, 8);
       const scopes: string[] = [];
       let localHeading = "";
       for (let a = el.parentElement; a && scopes.length < 2; a = a.parentElement) {
@@ -192,6 +223,9 @@ function pageDetails(limit: number) {
       return {
         name,
         role,
+        ...(popup && /^(menu|listbox|tree|grid|dialog|true)$/.test(popup) ? { popup } : {}),
+        ...(expanded === "true" || expanded === "false" ? { expanded: expanded === "true" } : {}),
+        ...(menu?.length ? { menu } : {}),
         selected:
           role === "tab"
             ? (el.getAttribute("aria-selected") ?? (el.getAttribute("aria-current") === "page" ? "true" : undefined))
@@ -299,7 +333,9 @@ export function rowsFrom(snapshot: Tree, meta: Meta) {
           : info?.selected === "false"
             ? false
             : undefined,
-      expanded: /\bexpanded\b/.test(flags) ? !flags.includes("expanded=false") : undefined,
+      popup: info?.popup,
+      menu: info?.menu,
+      expanded: /\bexpanded\b/.test(flags) ? !flags.includes("expanded=false") : info?.expanded,
     });
   }
   return rows;
@@ -342,6 +378,10 @@ export function browser(
   let pending = "initial";
   const metrics = {
     cli_batches: [] as { commands: string[]; ms: number }[],
+    snapshot_retries: 0,
+    inspection_retries: 0,
+    capture_retries: 0,
+    browser_timeouts: 0,
     cli_ms: 0,
     slowest_cli_ms: 0,
     capture_ms: 0,
@@ -355,6 +395,9 @@ export function browser(
     const start = Date.now();
     try {
       return await execute(commands);
+    } catch (error) {
+      if (error instanceof BrowserTimeout) metrics.browser_timeouts++;
+      throw error;
     } finally {
       const ms = Date.now() - start;
       metrics.cli_batches.push({ commands: commands.map((c) => c[0]), ms });
@@ -362,6 +405,15 @@ export function browser(
       metrics.slowest_cli_ms = Math.max(ms, metrics.slowest_cli_ms);
     }
   };
+  async function inspect(commands: string[][]) {
+    try {
+      return await batch(commands);
+    } catch (e) {
+      if (!(e instanceof BrowserTimeout) || runSignal()?.aborted) throw e;
+      metrics.inspection_retries++;
+      return batch(commands);
+    }
+  }
   async function act(commands: string[][]) {
     const start = Date.now();
     try {
@@ -373,11 +425,24 @@ export function browser(
   let prefetched: Awaited<ReturnType<typeof snapshot>> | undefined;
   async function snapshot(limit = 4000, settle?: string[]) {
     const start = Date.now();
-    const results = await batch([
-      ...(settle ? [settle] : []),
+    const reads = [
       ["snapshot", "-i", "-u"],
       ["eval", metadata(limit, guardLogin)],
-    ]);
+    ];
+    let results;
+    try {
+      try {
+        results = await batch(settle ? [settle, ...reads] : reads);
+      } catch (e) {
+        if (!(e instanceof BrowserTimeout) || runSignal()?.aborted) throw e;
+        metrics.snapshot_retries++;
+        settle = undefined;
+        results = await batch(reads);
+      }
+    } catch (e) {
+      if (limit) metrics.snapshot_ms += Date.now() - start;
+      throw e;
+    }
     const [tree, evaluation] = results.slice(-2) as [Tree, { result: Meta }];
     const elapsed = Date.now() - start;
     const waited = settle ? Math.min(elapsed, Math.max(0, Number((results[0] as { result: number }).result) || 0)) : 0;
@@ -389,8 +454,17 @@ export function browser(
     }
     if (tree.origin && tree.origin !== meta.url) throw Error("Page changed during snapshot");
     const rows = rowsFrom(tree, meta);
-    return { url: meta.url, title: meta.title, text: meta.text, busy: meta.busy, scroll: meta.scroll, rows };
+    return {
+      truncated: !!tree.truncated,
+      url: meta.url,
+      title: meta.title,
+      text: meta.text,
+      busy: meta.busy,
+      scroll: meta.scroll,
+      rows,
+    };
   }
+  let readError: Error | undefined;
   let last: Awaited<ReturnType<typeof snapshot>> | undefined;
   const call: CallTool = async (name, args) => {
     try {
@@ -417,24 +491,44 @@ export function browser(
           throw Error("Capture unavailable");
         const start = Date.now();
         // Recheck the live URL and login gate without rebuilding the accessibility tree.
-        const [evaluation] = (await batch([
-          [
-            "eval",
-            (guardLogin
-              ? "(" +
-                loginGate.toString() +
-                ')() ? {login:{url:location.href,headless:navigator.userAgent.includes("HeadlessChrome")}} : '
-              : "") + (args.full ? "(" + captureInfo.toString() + ")()" : "location.href"),
-          ],
-        ])) as [{ result: string | { login: Login } | ReturnType<typeof captureInfo> }];
-        const live = evaluation.result;
-        if (typeof live !== "string" && "login" in live) {
-          login = live.login;
-          throw Error("Manual login required");
+        const verify = async () => {
+          const [evaluation] = (await inspect([
+            [
+              "eval",
+              (guardLogin
+                ? "(" +
+                  loginGate.toString() +
+                  ')() ? {login:{url:location.href,headless:navigator.userAgent.includes("HeadlessChrome")}} : '
+                : "") + (args.full ? "(" + captureInfo.toString() + ")()" : "location.href"),
+            ],
+          ])) as [{ result: string | { login: Login } | ReturnType<typeof captureInfo> }];
+          const live = evaluation.result;
+          if (typeof live !== "string" && "login" in live) {
+            login = live.login;
+            throw Error("Manual login required");
+          }
+          if ((typeof live === "string" ? live : live.url) !== last?.url) throw Error("Page changed before capture");
+          return live;
+        };
+        let live = await verify();
+        const stem = "leg-" + Number(args.index) + "-" + args.name;
+        let path = capturePath(capture.dir, stem, capture.shared);
+        if (args.panel) {
+          const { stitchPanel } = await import("./browsers/panel.ts");
+          await stitchPanel(batch, path, last.url, guardLogin);
+        } else {
+          const shot = () => batch([["screenshot", path, ...(args.full ? ["--full"] : [])]]);
+          try {
+            await shot();
+          } catch (e) {
+            if (!(e instanceof BrowserTimeout) || runSignal()?.aborted) throw e;
+            // A timed-out process may still finish its write in the daemon.
+            live = await verify();
+            path = capturePath(capture.dir, stem + "-retry", true);
+            metrics.capture_retries++;
+            await shot();
+          }
         }
-        if ((typeof live === "string" ? live : live.url) !== last.url) throw Error("Page changed before capture");
-        const path = capturePath(capture.dir, "leg-" + Number(args.index) + "-" + args.name, capture.shared);
-        await batch([["screenshot", path, ...(args.full ? ["--full"] : [])]]);
         metrics.capture_ms += Date.now() - start;
         if (args.full && typeof live !== "string" && live.clipped)
           return {
@@ -444,6 +538,11 @@ export function browser(
           };
         return path;
       } else if (name === "browser_snapshot") {
+        if (readError) {
+          const e = readError;
+          readError = undefined;
+          throw e;
+        }
         last = ready && !args.text_chars ? ready : await snapshot(Number(args.text_chars) || 12000);
         // Capture once per action, never on pre-action checks or repeated question reads.
         if (capture && capture.automatic !== false && pending && capture.allowed(last.url)) {
@@ -475,14 +574,19 @@ export function browser(
           ];
           if (args.readNext) {
             const start = metrics.snapshot_ms;
-            prefetched = await snapshot(12000, command);
+            try {
+              prefetched = await snapshot(12000, command);
+            } catch (e) {
+              if (!(e instanceof BrowserTimeout)) throw e;
+              readError = e;
+            }
             return { snapshot_ms: metrics.snapshot_ms - start };
           } else await batch([command]);
         }
       } else if (name === "browser_act") {
         const op = args.operation;
         if (op === "SCROLL_DOWN" || op === "SCROLL_UP") {
-          const [page] = (await batch([["get", "url"]])) as [{ url: string }];
+          const [page] = (await inspect([["get", "url"]])) as [{ url: string }];
           if (!last || page.url !== last.url) throw Error("stale: page changed before scroll");
           await act([["scroll", op === "SCROLL_DOWN" ? "down" : "up", "600"]]);
           pending = op.toLowerCase();
@@ -508,6 +612,8 @@ export function browser(
           row.value !== old.value ||
           row.selected !== old.selected ||
           row.expanded !== old.expanded ||
+          row.popup !== old.popup ||
+          JSON.stringify(row.menu) !== JSON.stringify(old.menu) ||
           row.role !== expected.role ||
           row.name !== expected.name
         )

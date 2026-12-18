@@ -14,9 +14,9 @@ if (!Number.isInteger(runs) || runs < 1 || runs > 100) throw Error("Use 1–100 
 const titles = "North Wind\nSouth Shore";
 const html = `<!doctype html><meta charset=utf-8><title>Library</title>
 <style>@media(min-width:700px){#more{display:none}}</style>
-<button id="more" onclick="setTimeout(()=>document.querySelector('[role=menu]').hidden=false,60)">More</button>
+<button id="more" aria-controls="choices" aria-haspopup="menu" onclick="setTimeout(()=>document.querySelector('[role=menu]').hidden=false,60)">More</button>
 <main><h2>Recent books</h2><p id="result"></p></main>
-<div role="menu" aria-label="Library" hidden>
+<div id="choices" role="menu" aria-label="Library" hidden>
 <button role="menuitem" id="create" onclick="this.parentElement.hidden=true;document.querySelector('dialog').showModal()">New list</button></div>
 <dialog aria-labelledby="heading"><h2 id="heading">Reading list</h2>
 <textarea aria-label="Titles" oninput="document.querySelector('#preview').disabled=!this.value"></textarea>
@@ -62,11 +62,17 @@ const plan = {
     },
   ],
 };
-async function runCli(live: boolean, args = ["--plan-json", JSON.stringify(plan), "--compact"], expected?: number) {
+async function runCli(
+  live: boolean,
+  args = ["--plan-json", JSON.stringify(plan), "--compact", "--trace"],
+  expected?: number,
+) {
   const child = spawn(
     process.execPath,
     [
-      ...(values.source ? ["--experimental-strip-types", "src/cli.ts"] : ["dist/cli.js"]),
+      ...(values.source
+        ? ["--experimental-strip-types", "--disable-warning=ExperimentalWarning", "src/cli.ts"]
+        : ["dist/cli.js"]),
       "--session",
       session,
       "--capture-dir",
@@ -105,6 +111,22 @@ type Trial = {
   startup?: number;
   outside?: number;
 };
+const samples: Record<
+  string,
+  { snapshots: number[]; steps: number[]; decisions: number[]; timeouts: number; retries: number }
+> = {};
+function stats(data: number[]) {
+  const times = data.slice().sort((a, b) => a - b);
+  const mid = Math.floor(times.length / 2);
+  return times.length
+    ? {
+        samples: times.length,
+        median_ms: (times[mid] + times[times.length - 1 - mid]) / 2,
+        p95_ms: times[Math.ceil(times.length * 0.95) - 1],
+        max_ms: times.at(-1),
+      }
+    : null;
+}
 const results: Record<string, Trial[]> = {};
 async function trial(mode: string, i: number) {
   await batch([
@@ -142,6 +164,15 @@ async function trial(mode: string, i: number) {
       );
       assert.equal(result.usage.total_ms >= result.usage.wall_ms, true);
     }
+    const sample = (samples[mode] ??= { snapshots: [], steps: [], decisions: [], timeouts: 0, retries: 0 });
+    for (const item of result.usage?.cli_batches ?? [])
+      if (item.commands.includes("snapshot")) sample.snapshots.push(item.ms);
+    for (const step of result.steps ?? []) {
+      sample.steps.push(step.ms);
+      if (step.timing?.decision_ms > 0) sample.decisions.push(step.timing.decision_ms);
+    }
+    sample.timeouts += result.usage?.browser_timeouts ?? 0;
+    sample.retries += result.usage?.snapshot_retries ?? 0;
     calls = result.usage?.cli_invocations ?? 0;
     cost = result.usage?.cost_usd ?? 0;
     startup = result.usage?.startup_ms;
@@ -185,6 +216,13 @@ try {
     ["set", "viewport", "360", "740"],
     ["open", url],
   ]);
+  const count = await runCli(
+    false,
+    ["--plan-json", JSON.stringify({ questions: [{ type: "count", key: "buttons", role: "button" }] })],
+    0,
+  );
+  assert.equal(count.answers.buttons.value, 1);
+  assert.equal(count.usage.requests, 0);
   const preview = await runCli(false, ["--decide", "--brief", "--quiet", "--goal", plan.subgoals[0].goal], 0);
   assert.equal(preview.operation, "CLICK");
   assert(!("usage" in preview) && Array.isArray(preview.targets));
@@ -220,6 +258,17 @@ try {
       JSON.stringify({
         mode,
         runs,
+        max_ms: times.at(-1),
+        success_rate: rows.filter((r) => r.ok).length / runs,
+        ...(samples[mode]
+          ? {
+              snapshot_batches: stats(samples[mode].snapshots),
+              action_steps: stats(samples[mode].steps),
+              decision_time_per_step: stats(samples[mode].decisions),
+              browser_timeouts: samples[mode].timeouts,
+              snapshot_retries: samples[mode].retries,
+            }
+          : {}),
         passed: rows.filter((r) => r.ok).length,
         median_ms: (times[mid] + times[times.length - 1 - mid]) / 2,
         p95_ms: times[Math.ceil(times.length * 0.95) - 1],

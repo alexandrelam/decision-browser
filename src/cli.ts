@@ -7,7 +7,7 @@ import { sandboxConnection, showLogin } from "./browsers/sandbox.ts";
 import { browser, transport } from "./browser.ts";
 import { navigate, decideOnce, type DecideOnceResult } from "./core/navigator.ts";
 import { planSchema } from "./core/tools.ts";
-import { provider } from "./provider.ts";
+import { localCounter, provider } from "./provider.ts";
 
 function briefDecision(r: DecideOnceResult) {
   const { status, operation, target_ref, target_label, confidence, reason, decision_ms } = r;
@@ -111,7 +111,9 @@ async function main() {
 
   args.explore = "never";
   const setup = performance.now();
-  const { cfg, client } = await provider(v);
+  const localOnly =
+    !args.goal && !args.subgoals?.length && !args.final_check && args.questions?.every((q) => q.type === "count");
+  const { cfg, client } = localOnly ? localCounter() : await provider(v);
   const provider_setup_ms = Math.round(performance.now() - setup);
   cfg.tracesDir = v.trace ? resolve(".traces") : "";
   let capture;
@@ -167,6 +169,16 @@ async function main() {
                   : "",
                 s.alternatives?.length ? "(alt " + s.alternatives[0].label + " " + s.alternatives[0].p + ")" : "",
                 s.ms + "ms",
+                s.timing && s.ms >= 2000
+                  ? "(slow: " +
+                    Object.entries(s.timing)
+                      .filter(([k]) => k.endsWith("_ms") && k !== "browser_ms")
+                      .sort((a, b) => b[1] - a[1])
+                      .slice(0, 1)
+                      .map(([k, v]) => k.slice(0, -3) + " " + v + "ms")
+                      .join("") +
+                    ")"
+                  : "",
               ]
                 .filter(Boolean)
                 .join(" "),

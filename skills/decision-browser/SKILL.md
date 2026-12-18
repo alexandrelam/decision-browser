@@ -20,6 +20,7 @@ Prefer the trusted `decision-browser` executable or a current `node dist/cli.js`
 
 - Use `--goal` and `--success` for a simple outcome. Use `--plan-json` for short public plans. Keep reusable plans in a file outside version control.
 - For [forms, assertions and typed questions](references/planning.md), prefer exact labels and observable checks. Name the role and location of ambiguous controls. Verify a fill before advancing when the value matters. Keep the default `min_confidence` of 0.6 unless the trade-off is intentional.
+- Name a known overflow menu in the goal. Use `count` with an exact role for controls and `extract_number` for displayed numbers. Use `capture_scroll_panel` for a single independently scrolling panel when needed.
 - See [examples](references/examples.md) for multi-page research, visual checks and recovery. Use `--compact` for detailed results without repeated steps, or `--brief` for short step timings and previews. Keep captures together across retries with `--capture-dir PATH`.
 
 ```sh

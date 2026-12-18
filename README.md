@@ -87,7 +87,7 @@ Page-specific answers live in `subgoals[i].answers`. The top-level `answers` cov
 | Task | How to express it |
 | --- | --- |
 | Navigate a site | Give a single `--goal` or write an ordered [plan](docs/cli.md#run-a-plan) with success criteria for each step. |
-| Collect structured data | Ask [page questions](docs/research.md#extract-values-from-the-current-page) for text, numbers, dates, lists, yes/no judgments, choices, or scores. |
+| Collect structured data | Ask [page questions](docs/research.md#extract-values-from-the-current-page) for text, numbers, dates, lists, control counts, yes/no judgments, choices, or scores. |
 | Verify an outcome | Add [assertions](docs/cli.md#deterministic-completion) for URLs, page text, or form state. A model's completion claim cannot override a failed check. |
 | Review the next action | Use `--decide` on an existing session to preview one proposed action without executing it. |
 | Limit a run | Set step, time, confidence, and [spending limits](docs/cli.md#boundaries). The final request can exceed the reported cost budget. |

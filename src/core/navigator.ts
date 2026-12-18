@@ -54,6 +54,7 @@ import type {
 /** One leg of a run, normalized from either input shape. */
 export interface Subgoal {
   capture?: string;
+  capture_scroll_panel?: boolean;
   capture_full_page?: boolean;
   viewport?: { width: number; height: number };
   assertions?: Assertion[];
@@ -138,6 +139,7 @@ export interface StepRequest {
 
 /** What the loop remembers across the legs of one call. */
 interface RunContext {
+  timing?: () => Record<string, number>;
   obs: Observation | null;
   deadline: number;
   decisionNo: number;
@@ -156,6 +158,8 @@ interface Carry {
 }
 
 interface ActionStep {
+  decision_source?: string;
+  timing?: Record<string, number>;
   operation_alternative?: { choice: string; p: number };
   alternatives?: ReturnType<typeof topTargets>;
   i: number;
@@ -406,6 +410,7 @@ export function normalizeSubgoals(args: Omit<NavigateInput, "tabId">): Subgoal[]
   if (Array.isArray(args.subgoals) && args.subgoals.length) {
     return args.subgoals.map((sg): Subgoal => ({
       capture: sg.capture,
+      capture_scroll_panel: sg.capture_scroll_panel,
       capture_full_page: sg.capture_full_page,
       viewport: sg.viewport,
       ...(sg.assertions ? { assertions: sg.assertions } : {}),
@@ -579,7 +584,10 @@ async function runSubgoal(
     let r = await observeOrFail(callTool, tabId, cfg);
     for (
       let attempt = 0;
-      attempt < 2 && r.failure && !r.obs && !r.failure.reason.includes("Manual login required");
+      attempt < 2 &&
+      r.failure &&
+      !r.obs &&
+      !/Manual login required|Browser batch timed out|Time limit reached/.test(r.failure.reason);
       attempt++
     ) {
       await settle(callTool, tabId, { expect: "wait", timeoutMs: 200 * (attempt + 1) });
@@ -594,6 +602,14 @@ async function runSubgoal(
       return stop("limit_reached", `Time limit reached after ${steps.length} steps of this subgoal.`, { fatal: true });
     }
     const stepStart = Date.now();
+    const baseline = ctx.timing?.();
+    const finishStep = () => {
+      const step = steps.at(-1)!;
+      step.ms = Date.now() - stepStart;
+      if (!baseline || !ctx.timing) return;
+      const elapsed = Object.fromEntries(Object.entries(ctx.timing()).map(([k, v]) => [k, v - baseline[k]]));
+      if (step.ms >= 2000 || elapsed.browser_timeouts || cfg.tracesDir) step.timing = elapsed;
+    };
     // Two counters on purpose: `decisionNo` numbers every decision for the
     // trace, while a step in the result is numbered only when an action is
     // actually taken. The iteration that spots completion makes a decision and
@@ -698,6 +714,76 @@ async function runSubgoal(
       verdict = validate(answers, request.idMap, cfg, { allowSensitive, values, fillDefaults });
     }
 
+    let source = carried ? "speculative" : retrying ? "recovery" : ask ? "combined" : "standalone";
+    const top = answers.click_target;
+    const candidate = verdict.row;
+    const score = top?.probabilities?.[top.choice ?? ""];
+    const runnerUp = Math.max(
+      0,
+      ...Object.entries(top?.probabilities ?? {})
+        .filter(([id]) => id !== top.choice)
+        .map(([, p]) => p),
+    );
+    // Ask only about this leg. Never execute a below-threshold vote or switch targets.
+    if (
+      !carried &&
+      !retrying &&
+      !verdict.ok &&
+      steps.length < maxSteps &&
+      verdict.operation === "CLICK" &&
+      candidate?.name &&
+      !candidate.disabled &&
+      candidate.selected !== true &&
+      (candidate.role === "tab" ||
+        candidate.role === "link" ||
+        (candidate.role === "button" &&
+          (candidate.popup === "menu" || candidate.popup === "true") &&
+          candidate.expanded !== true)) &&
+      score !== undefined &&
+      score >= cfg.minConfidence - 0.05 &&
+      score < cfg.minConfidence &&
+      score - runnerUp >= 0.15 &&
+      (answers.operation?.confidence ?? 0) >= cfg.minConfidence &&
+      (answers.satisfied?.noul ?? 0) <= 0.5 &&
+      validate(answers, request.idMap, { ...cfg, minConfidence: score }, { allowSensitive: false, values }).ok &&
+      canRecover("Requested an independent navigation decision near the confidence threshold")
+    ) {
+      const second = buildRequest(obs, short.rows, { goal, successCriteria, values, fillDefaults });
+      proof.guide(second, false);
+      second.questions.click_target.instructions +=
+        " Choose the next navigation control. A closed menu may reveal the destination.";
+      try {
+        const vote = await client.decide(second.state, second.questions);
+        const check = validate(vote.answers, second.idMap, cfg, { allowSensitive: false, values, fillDefaults });
+        trace.step({
+          i,
+          decision_source: source,
+          operation: "CLICK",
+          target_ref: candidate.ref,
+          confidence: score,
+          decision_ms: decisionMs,
+          second_opinion: true,
+        });
+        if (
+          !check.ok ||
+          check.operation !== "CLICK" ||
+          check.row !== candidate ||
+          check.sensitive ||
+          (vote.answers.satisfied?.noul ?? 0) > 0.5
+        )
+          return stop("needs_help", "Independent decision did not confirm the same safe navigation target.", {
+            alternatives: topTargets(top.probabilities, request.idMap, 3),
+          });
+        source = "recovery";
+        request = second;
+        answers = vote.answers;
+        verdict = check;
+        decisionMs += vote.ms;
+        inputTokens += tokensOf(vote.usage);
+      } catch (err) {
+        return stop(err instanceof BudgetExceeded ? "limit_reached" : "needs_help", errorMessage(err), { fatal: true });
+      }
+    }
     // Unsure, or sure that nothing offered helps: before handing back, map
     // the whole page, find the regions the goal is about, and decide again
     // with their controls on offer, on screen or not. Once per page state.
@@ -721,6 +807,7 @@ async function runSubgoal(
           exploreTrace = { ...deeper.trace, verdict: { ok: deeper.verdict.ok, reason: deeper.verdict.reason ?? null } };
           if (deeper.verdict.ok || (deeper.answers.satisfied?.noul ?? 0) > 0.5) {
             ({ short, request, answers, verdict } = deeper);
+            source = "exploration";
             obs = deeper.obs;
             ctx.obs = obs;
             inputTokens += deeper.inputTokens;
@@ -740,6 +827,7 @@ async function runSubgoal(
       subgoal: goal,
       url: obs.url,
       title: obs.title,
+      decision_source: source,
       carried: Boolean(carried),
       rows_offered: short.rows.length,
       rows_cut: short.cut,
@@ -904,6 +992,8 @@ async function runSubgoal(
         acted = await runCalls(callTool, planToolCalls(verdict.operation, again, verdict.value, tabId, { waitMs }));
       }
     }
+    if (acted.error && /Browser batch timed out/.test(acted.error))
+      return stop("needs_help", "Browser batch timed out. Verify the page before resuming.", { fatal: true });
     if (retrying && acted.error)
       return stop("needs_help", "Navigation retry failed. Verify the page before resuming.", { fatal: true });
     if (acted.error && (verdict.sensitive || SUBMITTING_OPERATIONS.has(verdict.operation)))
@@ -935,6 +1025,7 @@ async function runSubgoal(
     steps.push({
       ...(runner ? { operation_alternative: runner } : {}),
       ...(alternatives.length ? { alternatives } : {}),
+      decision_source: source,
       i: ++ctx.actionNo,
       operation: verdict.operation,
       target_ref: target?.ref ?? null,
@@ -948,13 +1039,14 @@ async function runSubgoal(
     if (verdict.operation === "WAIT") {
       const waited = await observeNow();
       if (waited.failure) {
+        finishStep();
         ctx.obs = null;
         return stop(waited.failure.status, waited.failure.reason, { fatal: true });
       }
       const sig = observationSignature(waited.obs);
       idleWaits = sig === observationSignature(obs) ? idleWaits + 1 : 0;
       if (!idleWaits) unchangedStreak = 0;
-      steps.at(-1)!.ms = Date.now() - stepStart;
+      finishStep();
       lastSignature = sig;
       ctx.obs = waited.obs;
       history.push({ operation: "WAIT", target: "", page_changed: sig !== observationSignature(obs) });
@@ -1019,6 +1111,7 @@ async function runSubgoal(
       outcome = await observeNow();
     }
     if (outcome.failure) {
+      finishStep();
       ctx.obs = null;
       return stop(outcome.failure.status, outcome.failure.reason, { fatal: true });
     }
@@ -1055,7 +1148,7 @@ async function runSubgoal(
     }
     lastSignature = sig;
     ctx.obs = after;
-    steps.at(-1)!.ms = Date.now() - stepStart;
+    finishStep();
     history.push({
       operation: verdict.operation,
       target: rowLabel(verdict.row),
@@ -1253,7 +1346,8 @@ async function answerOnPage(
     return await client.decide(state, qs);
   };
   const fields = allQuestions?.filter(isExtraction) ?? [];
-  const judgments = allQuestions?.filter((q) => !isExtraction(q));
+  const counts = allQuestions?.filter((q) => q.type === "count") ?? [];
+  const judgments = allQuestions?.filter((q) => q.type !== "count" && !isExtraction(q));
   const questions = judgments?.length ? judgments : null;
   const intent = [finalCheck ? `Check whether: ${finalCheck}` : "", ...(allQuestions ?? []).map((q) => q.question)]
     .filter(Boolean)
@@ -1261,8 +1355,14 @@ async function answerOnPage(
   const graph = obs.regions
     ? buildGraph(obs.regions, obs.allRows, { title: obs.title, truncated: Boolean(obs.mapTruncated) })
     : null;
-  const readOpts = { questions: allQuestions, intent, mode: ctx.explore, ...exploreSettings(cfg) };
-  let page: PageReading | null = graph ? await readForQuestions(decide, graph, readOpts) : null;
+  const readOpts = {
+    questions: allQuestions?.filter((q) => q.type !== "count"),
+    intent,
+    mode: ctx.explore,
+    ...exploreSettings(cfg),
+  };
+  let page: PageReading | null =
+    graph && (fields.length || questions || finalCheck) ? await readForQuestions(decide, graph, readOpts) : null;
 
   // The rows the questions name, when the page has more than fit.
   const rows = prefilter(obs.rows, { goal: intent, limit: cfg.maxRows, pageUrl: obs.url }).rows;
@@ -1339,6 +1439,16 @@ async function answerOnPage(
       for (const field of fields) answers[field.key] = { error: errorMessage(err) };
     }
   }
+  for (const q of counts) {
+    answers ??= {};
+    answers[q.key] = {
+      method: "observed_elements",
+      scope: "current_snapshot",
+      value: new Set(obs.allRows.filter((r) => r.role === q.role).map((r) => r.ref)).size,
+      truncated: obs.truncated,
+      ...(obs.truncated ? { warning: "Partial snapshot. Count may be incomplete." } : {}),
+    };
+  }
   const verified = finalCheck ? (got["verified"]?.noul ?? 0) : null;
   trace.step({
     i: ++ctx.decisionNo,
@@ -1385,6 +1495,8 @@ export async function navigate(
   const offset = args.subgoalOffset ?? 0;
   const subgoals = questionsOnly ? [] : normalizeSubgoals(args);
   for (const [idx, sub] of subgoals.entries()) {
+    if (sub.capture_scroll_panel && (!sub.capture || sub.capture_full_page))
+      return { status: "error", reason: "capture_scroll_panel requires capture and excludes capture_full_page" };
     if (sub.capture_full_page && !sub.capture) return { status: "error", reason: "capture_full_page requires capture" };
     const qErr = sub.questions ? questionsProblem(sub.questions) : null;
     if (qErr) return { status: "error", reason: `Subgoal ${offset + idx + 1}: ${qErr}` };
@@ -1416,6 +1528,14 @@ export async function navigate(
   const ctx: RunContext = {
     obs: null,
     deadline: budget.deadline,
+    timing: () => ({
+      ...budget.timing(),
+      ...Object.fromEntries(
+        ["snapshot_retries", "snapshot_ms", "target_validation_ms", "action_ms", "capture_ms", "browser_timeouts"].map(
+          (k) => [k, Number(metrics?.[k] ?? 0)],
+        ),
+      ),
+    }),
     decisionNo: 0,
     actionNo: 0,
     explore: args.explore ?? "auto",
@@ -1572,6 +1692,7 @@ export async function navigate(
         name: sub.capture,
         index: offset + idx + 1,
         url: ctx.obs?.url,
+        panel: sub.capture_scroll_panel,
         full: sub.capture_full_page,
       });
       if (isToolError(shot)) {
@@ -1580,6 +1701,10 @@ export async function navigate(
         leg.fatal = true;
       } else {
         summary.screenshot = resultText(shot);
+        if (sub.capture_scroll_panel && idx + 1 < subgoals.length) {
+          carry = null;
+          ctx.obs = null;
+        }
         if (typeof shot === "object" && shot.capture_warning) summary.capture_warning = shot.capture_warning;
       }
     }

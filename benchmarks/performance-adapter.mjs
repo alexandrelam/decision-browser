@@ -6,6 +6,7 @@ export async function decide({ state, questions, model }) {
   const head = fill ? "text_target" : "click_target";
   const name = fill ? "Titles" : state.goal.split('"')[1];
   const found = Object.entries(questions[head]?.criteria ?? {}).find(([, label]) => label.split(" | ")[2] === name);
+  if (name === "More" && found) assert.match(found[1], /haspopup=menu.*New list/);
   if (name === "New list" && found) assert.match(found[1], /in menu Library$/);
   if (fill) {
     assert.match(found[1], /in dialog Reading list \|/);

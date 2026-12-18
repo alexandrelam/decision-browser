@@ -9,7 +9,8 @@ const RESERVED_KEYS = new Set(["__proto__", "model", "usage", "id"]);
 export function buildQuestions(questions: readonly PageQuestion[]): DecisionQuestions {
   const out: DecisionQuestions = {};
   for (const q of questions) {
-    const instructions = q.question;
+    if (q.type === "count") continue;
+    const instructions = q.question!;
     if (q.type === "yes_no") {
       out[q.key] = {
         type: "noul",
@@ -41,6 +42,10 @@ export function questionsError(questions: unknown): string | null {
     if (q.key.endsWith("__evidence"))
       return `Question key "${q.key}" ends in "__evidence", which is reserved; use another name.`;
     keys.add(q.key);
+    if (q.type === "count") {
+      if (!q.role || !/^[a-z][a-z0-9-]*$/.test(q.role)) return "Count requires a role.";
+      continue;
+    }
     if (!q.question) return `Question "${q.key}" has no text.`;
     if (q.type === "choice" && (!q.options || Object.keys(q.options).length < 2)) {
       return `Choice question "${q.key}" needs at least two options.`;
@@ -70,7 +75,9 @@ export function compactAnswer(a: Answer | null | undefined): CompactAnswer | nul
       value,
       ...(value === null && p_null !== undefined && p_null < 0.5
         ? { warning: "No value returned despite low estimated absence probability (p_null=" + p_null + ")." }
-        : {}),
+        : value === null && p_null !== undefined && p_null <= 0.7
+          ? { warning: "Uncertain absence. Verify against the page." }
+          : {}),
       ...(confidence !== undefined ? { confidence } : {}),
       ...(confidences ? { confidences } : {}),
       ...(p_null !== undefined ? { p_null } : {}),

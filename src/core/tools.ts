@@ -3,18 +3,21 @@ import { extractionTypes } from "./types.ts";
 import { z } from "zod";
 
 // Questions supplied by the caller for a subgoal or the final page.
-const QUESTION = z.object({
-  key: z.string().describe("Short identifier used in the results, e.g. good_deal."),
-  type: z.enum(["yes_no", "choice", "score", ...extractionTypes]),
-  question: z.string().describe("The question, stated fully — the model sees nothing else of your intent."),
-  yes: z.string().optional().describe("yes_no: what counts as yes. Default 'Yes'."),
-  no: z.string().optional().describe("yes_no: what counts as no. Default 'No'."),
-  options: z.record(z.string()).optional().describe("choice: {key: description}, at least two."),
-  scale: z
-    .array(z.string())
-    .optional()
-    .describe("score: ordered labels, low to high, e.g. ['Poor','Fair','Good','Great']."),
-});
+const QUESTION = z.union([
+  z.object({ key: z.string(), type: z.literal("count"), role: z.string().regex(/^[a-z][a-z0-9-]*$/) }).strict(),
+  z.object({
+    key: z.string().describe("Short identifier used in the results, e.g. good_deal."),
+    type: z.enum(["yes_no", "choice", "score", ...extractionTypes]),
+    question: z.string().describe("The question, stated fully — the model sees nothing else of your intent."),
+    yes: z.string().optional().describe("yes_no: what counts as yes. Default 'Yes'."),
+    no: z.string().optional().describe("yes_no: what counts as no. Default 'No'."),
+    options: z.record(z.string()).optional().describe("choice: {key: description}, at least two."),
+    scale: z
+      .array(z.string())
+      .optional()
+      .describe("score: ordered labels, low to high, e.g. ['Poor','Fair','Good','Great']."),
+  }),
+]);
 
 const EXPLORE = z.literal("never").optional();
 
@@ -38,6 +41,7 @@ const NAVIGATE_SHAPE = {
             .string()
             .regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/)
             .optional(),
+          capture_scroll_panel: z.boolean().optional(),
           capture_full_page: z.boolean().optional(),
           viewport: z
             .object({ width: z.number().int().min(1).max(8192), height: z.number().int().min(1).max(8192) })

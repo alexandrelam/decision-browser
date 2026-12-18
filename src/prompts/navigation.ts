@@ -127,7 +127,7 @@ function goalQuestions(
   const questions: DecisionQuestions = {
     [`${prefix}operation`]: {
       type: "choice",
-      instructions: `${preamble}What single operation should the browser agent take next to advance the goal? Choose DONE only if the success criteria are already visibly met on this page.`,
+      instructions: `${preamble}What single operation should the browser agent take next to advance the goal? Opening a relevant overflow menu can be an intermediate step when the destination is hidden. Choose DONE only if the success criteria are already visibly met on this page.`,
       criteria: operationCriteria,
     },
   };

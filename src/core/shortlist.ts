@@ -34,6 +34,8 @@ export function renderRow(row: Row, id: string): string {
   if (row.section) bits.push(`in ${row.section}`);
   const line = bits.join(" | ");
   const extra = [];
+  if (row.popup) extra.push("haspopup=" + row.popup);
+  if (row.menu?.length) extra.push("controls=" + JSON.stringify(row.menu));
   if (row.multiline) extra.push("multiline");
   if (row.placeholder) extra.push("placeholder=" + JSON.stringify(row.placeholder));
   if (row.value)

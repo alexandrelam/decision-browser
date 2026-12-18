@@ -144,6 +144,8 @@ interface SnapshotRow {
   value?: string;
   type?: string;
   section?: string;
+  popup?: string | undefined;
+  menu?: string[] | undefined;
   expanded?: Flag;
   checked?: Flag;
   selected?: Flag;
@@ -186,6 +188,8 @@ function snapshotRow(r: SnapshotRow): Row {
     valueKnown: r.valueKnown ?? r.value !== undefined,
     type: r.type || "",
     section: r.section || "",
+    popup: r.popup,
+    menu: r.menu,
     expanded: flag(r.expanded),
     checked: flag(r.checked),
     selected: flag(r.selected),

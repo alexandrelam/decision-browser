@@ -100,6 +100,39 @@ try {
   assert.equal(leg?.answers?.period?.value, 21);
   assert(leg?.capture_warning);
   assert(readFileSync(leg.screenshot!).length > 100);
+  await batch([["eval", "document.querySelector('main').scrollTop=43"]]);
+  const panel = await navigate(call, client, cfg, {
+    tabId: 1,
+    subgoals: [
+      {
+        goal: "Check Loans",
+        success_criteria: "Loans visible",
+        assertions: [{ type: "url_ends_with", value: "/loans" }],
+        capture: "panel",
+        capture_scroll_panel: true,
+      },
+    ],
+  });
+  assert.equal(panel.final_url, origin + "/loans");
+  const shot = panel.subgoals?.[0].screenshot;
+  assert(typeof shot === "string" && shot.endsWith(".png"), String(shot));
+  assert(readFileSync(shot).readUInt32BE(20) > 700);
+  const [restored] = await batch([["eval", "document.querySelector('main').scrollTop"]]);
+  assert.equal((restored as { result: number }).result, 43);
+  // Exercise cancellation in the real transport without blocking the browser's event loop.
+  let delayed = true;
+  const slow = browser(async (commands) => {
+    if (delayed && commands.some((c) => c[0] === "snapshot")) {
+      delayed = false;
+      return batch([["eval", "new Promise(resolve=>setTimeout(()=>resolve(1),1750))"], ...commands]);
+    }
+    return batch(commands);
+  });
+  const recovered = await slow("browser_snapshot", {});
+  assert.match(String(recovered), /Loan period/);
+  assert.equal(slow.metrics.snapshot_retries, 1);
+  assert.equal(slow.metrics.browser_timeouts, 1);
+  console.log("Recovered timed-out snapshot in", slow.metrics.snapshot_ms, "ms");
   if (!process.argv.includes("--live")) {
     assert.equal(attempts, 2);
     assert.equal(leg.completion_conflict?.operation, "DONE");

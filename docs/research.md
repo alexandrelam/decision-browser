@@ -53,6 +53,8 @@ Save the following as `questions.json` outside version control. Run `node --expe
 }
 ```
 
+For a local count, use `{"questions":[{"key":"fields","type":"count","role":"combobox"}]}`. A count-only plan needs no provider key. The runner counts distinct references in the current interactive snapshot before shortlisting. Controls outside the viewport may be included. A count of zero means no match was observed. Even when `truncated` is false, unloaded, virtualized or inaccessible elements may be missing. To read a number printed on the page, use `extract_number`. A null extraction with `p_null` from 0.5 through 0.7 includes an uncertainty warning.
+
 Each question needs a short unique key within its group and enough context to stand alone. Avoid reserved keys such as `verified`, `model`, `usage`, `id` and the suffix `__evidence`.
 
 | Type | How to write it | How to interpret it |
@@ -61,7 +63,8 @@ Each question needs a short unique key within its group and enough context to st
 | `choice` | Supply at least two named `options`. Include an unknown option when information may be missing. | Inspect `choice`, its probability `p` and any `runner_up`. |
 | `score` | Supply at least two ordered `scale` labels from low to high. | Read `score`, `confidence` and the label when present. |
 | `extract_text` | Name one field such as an invoice ID. | Read the string in `value`. |
-| `extract_number` | Specify the quantity and unit. | Read the number in `value`, including zero. |
+| `count` | Supply an exact accessible `role` such as `combobox`. Omit `question`. | Counts distinct observed controls, including disabled ones. Check `truncated`. |
+| `extract_number` | Specify the displayed quantity and unit. | Read the number in `value`, including zero. |
 | `extract_date` | Identify which date to read. | Expect `YYYY-MM-DD` in `value`. |
 | `multi_extract_text` | Describe the items to collect on this page. | Read the string array in `value`. |
 

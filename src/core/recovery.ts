@@ -22,6 +22,8 @@ export function retryTarget(before: Observation, after: Observation, target: Row
     r.value !== target.value ||
     r.checked !== target.checked ||
     r.selected !== target.selected ||
+    r.popup !== target.popup ||
+    JSON.stringify(r.menu) !== JSON.stringify(target.menu) ||
     r.expanded !== target.expanded
   )
     return;

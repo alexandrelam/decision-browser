@@ -1,8 +1,53 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { browser, transport } from "../browser.ts";
+
+import { browser, transport, BrowserTimeout, timeoutFor } from "../browser.ts";
 import { planSchema } from "../core/tools.ts";
 
+test("bounded snapshot retry never repeats settlement or actions", async () => {
+  assert.equal(timeoutFor([["open", "about:blank"]]), 5000);
+  assert.equal(timeoutFor([["click", "@e1"]]), 2000);
+  assert.equal(timeoutFor([["screenshot", "out.png"]]), 3000);
+  assert.equal(timeoutFor([["eval", "0"], ["snapshot"]]), 1500);
+  const seen: string[][] = [];
+  const call = browser(async (commands) => {
+    seen.push(commands.map((c) => c[0]));
+    throw new BrowserTimeout("Browser batch timed out");
+  });
+  await call("browser_settle", { readNext: true });
+  assert.match(String(await call("browser_snapshot", {})), /timed out/);
+  assert.deepEqual(seen, [
+    ["eval", "snapshot", "eval"],
+    ["snapshot", "eval"],
+  ]);
+  assert.equal(call.metrics.snapshot_retries, 1);
+  await call("navigate", { url: "https://example.org" });
+  assert.equal(seen.length, 3);
+});
+test("capture timeout checks the page again before any retry", async () => {
+  let checks = 0,
+    shots = 0;
+  const url = "https://example.org/";
+  const call = browser(
+    async (commands) => {
+      if (commands[0][0] === "snapshot") return [{ snapshot: "" }, { result: { url, selects: [], text: "Welcome" } }];
+      if (commands[0][0] === "eval") return [{ result: checks++ ? "https://other.example/" : url }];
+      shots++;
+      throw new BrowserTimeout("Browser batch timed out");
+    },
+    { dir: "captures", allowed: (u) => u === url, automatic: false },
+  );
+  await call("browser_snapshot", {});
+  assert.match(String(await call("browser_capture", { name: "test", index: 1, url })), /Page changed/);
+  assert.equal(shots, 1);
+  assert.equal(checks, 2);
+});
+test("count schema and uncertain absence", () => {
+  assert(planSchema.safeParse({ tabId: 1, questions: [{ type: "count", key: "fields", role: "combobox" }] }).success);
+  assert(!planSchema.safeParse({ tabId: 1, questions: [{ type: "count", key: "fields" }] }).success);
+  assert(compactAnswer({ type: "extract_number", value: null, p_null: 0.507 })?.warning);
+  assert(!compactAnswer({ type: "extract_number", value: null, p_null: 0.91 })?.warning);
+});
 function fixture(capture?: Parameters<typeof browser>[1]) {
   const page = { name: "Search", url: "https://example.org/" };
   const actions: string[][][] = [];

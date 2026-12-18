@@ -4,6 +4,21 @@ import { createClient, type Adapter } from "./core/client.ts";
 
 type Options = { quiet?: boolean; model?: string; "extraction-model"?: string; endpoint?: string; adapter?: string };
 
+export function localCounter() {
+  const cfg = resolveConfig(process.env);
+  return {
+    cfg,
+    client: createClient(
+      { ...cfg, provider: "local count", apiKey: "", baseUrl: "" },
+      {
+        quiet: true,
+        adapter: async () => {
+          throw Error("Count-only runs cannot request decisions");
+        },
+      },
+    ),
+  };
+}
 export async function provider(options: Options, env = process.env) {
   const endpoint = options.endpoint ?? env.DECISION_BASE_URL;
   const model = options.model ?? configuredModel(env);
