@@ -1,0 +1,68 @@
+{
+  "start_url": "https://github.com/vercel-labs/agent-browser",
+  "subgoals": [
+    {
+      "goal": "Inspect the repository README on the main repository page.",
+      "success_criteria": "The project file list and README are displayed.",
+      "questions": [
+        {
+          "key": "chrome_support",
+          "type": "yes_no",
+          "question": "Does the README explicitly mention Chrome or Chromium support?"
+        },
+        {
+          "key": "installation",
+          "type": "yes_no",
+          "question": "Does the README show an installation command for agent-browser?"
+        }
+      ]
+    },
+    {
+      "goal": "Open the LICENSE file from the repository file list.",
+      "success_criteria": "The repository LICENSE file is open and its text is visible.",
+      "questions": [
+        {
+          "key": "license",
+          "type": "choice",
+          "question": "Which license is named in this file?",
+          "options": {
+            "mit": "MIT",
+            "apache": "Apache License 2.0",
+            "other": "Another license",
+            "unknown": "Cannot determine from the available text"
+          }
+        }
+      ]
+    },
+    {
+      "goal": "Use the repository breadcrumbs to return to the file list and open skills/agent-browser/SKILL.md.",
+      "success_criteria": "The URL ends in /blob/main/skills/agent-browser/SKILL.md and the skill document is open.",
+      "assertions": [
+        {
+          "type": "url_ends_with",
+          "value": "/blob/main/skills/agent-browser/SKILL.md"
+        },
+        {
+          "type": "text_contains",
+          "value": "Chrome/Chromium"
+        }
+      ]
+    }
+  ],
+  "questions": [
+    {
+      "key": "protocol",
+      "type": "choice",
+      "question": "Which protocol does the opening paragraph name for controlling Chrome/Chromium?",
+      "options": {
+        "cdp": "CDP",
+        "webdriver": "WebDriver",
+        "bidi": "WebDriver BiDi",
+        "unknown": "No protocol named or text unavailable"
+      }
+    }
+  ],
+  "max_steps": 10,
+  "max_ms": 60000,
+  "min_confidence": 0.7
+}

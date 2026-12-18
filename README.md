@@ -2,6 +2,8 @@
 
 Give a decision model a browser goal or a JSON plan. The runner drives a named agent-browser session through the native CLI. Jev via OpenRouter is the default. No MCP server or Chrome extension is required.
 
+See the [CLI and decision loop guide](docs/README.md), [multi-page research walkthrough](docs/research.md) and [proposed research features](docs/roadmap.md).
+
 ## Agent skill
 
 The [decision-browser skill](skills/decision-browser/SKILL.md) teaches a parent agent to write a plan, verify each outcome and resume in the same agent-browser session after a blocker. To use it directly, ask the agent to read the skill file from this checkout. If your client supports skill installation, install the entire `skills/decision-browser` folder and keep the CLI checkout available.
