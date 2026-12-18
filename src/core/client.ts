@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 // The only place in this repo that talks to a decision provider.
 //
 // Everything about the wire format lives behind decide(state, questions), so
@@ -15,7 +16,16 @@
 // of its questions in a single round trip. Output tokens are free; only input
 // is billed, and usage.cost gives the exact figure in USD.
 
-import type { Answer, Answers, ClientTotals, Decide, DecisionClient, DecisionConfig, DecisionQuestions, DecisionUsage } from "./types.ts";
+import type {
+  Answer,
+  Answers,
+  ClientTotals,
+  Decide,
+  DecisionClient,
+  DecisionConfig,
+  DecisionQuestions,
+  DecisionUsage,
+} from "./types.ts";
 
 export class DecisionError extends Error {
   status: number | null;
@@ -125,8 +135,6 @@ export interface DecisionsResponse {
   [key: string]: unknown;
 }
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
 /**
  * A budget-scoped decision client. One per navigate run, so `spentUsd` is the
  * run's spend and the cap in cfg.budgetUsd bounds a single tool call rather
@@ -139,7 +147,10 @@ export type FetchLike = (
 ) => Promise<{ ok: boolean; status: number; json(): Promise<unknown>; text(): Promise<string> }>;
 
 export type DecisionRequest = { model: string; state: unknown; questions: DecisionQuestions };
-export type Adapter = (request: DecisionRequest, options: {signal?: AbortSignal | undefined}) => Promise<DecisionsResponse>;
+export type Adapter = (
+  request: DecisionRequest,
+  options: { signal?: AbortSignal | undefined },
+) => Promise<DecisionsResponse>;
 
 export type ClientConfig = Pick<DecisionConfig, "provider" | "apiKey" | "baseUrl" | "model" | "budgetUsd">;
 
@@ -150,13 +161,15 @@ export function createClient(
   const state = { spentUsd: 0, requests: 0, inputTokens: 0, resolvedModel: null as string | null };
 
   async function post(body: DecisionRequest, signal: AbortSignal | undefined): Promise<DecisionsResponse | null> {
+    signal?.throwIfAborted();
+    state.requests++;
     if (adapter) return adapter(body, { signal });
     const url = `${cfg.baseUrl.replace(/\/+$/, "")}/decisions`;
     const res = await fetchImpl(url, {
       method: "POST",
       signal: signal ?? null,
       headers: {
-        ...(cfg.apiKey ? {Authorization: `Bearer ${cfg.apiKey}`} : {}),
+        ...(cfg.apiKey ? { Authorization: `Bearer ${cfg.apiKey}` } : {}),
         "Content-Type": "application/json",
         "X-Title": "decision-browser",
       },
@@ -195,11 +208,18 @@ export function createClient(
       // One retry, jittered. A 4xx that isn't rate limiting is a request we
       // built wrong — retrying it just spends the budget twice.
       if (!(err instanceof DecisionError) || !err.retryable) throw err;
-      await sleep(400 + Math.random() * 400);
+      await sleep(400 + Math.random() * 400, undefined, { signal });
       json = await post(body, signal);
     }
 
     const ms = Date.now() - started;
+    const usage = json?.usage || {};
+    const cost =
+      typeof usage["cost"] === "number" && Number.isFinite(usage["cost"]) && usage["cost"] >= 0 ? usage["cost"] : 0;
+    state.spentUsd += cost;
+    state.inputTokens += Number(usage["input_tokens"] ?? usage["prompt_tokens"] ?? 0) || 0;
+    state.resolvedModel = json?.model || cfg.model;
+
     const answers: Answers = {};
     // Tolerate both {answers:{...}} and a bare answers object at the top level:
     // the endpoint is alpha, and this is the one shape change cheap to absorb.
@@ -211,23 +231,20 @@ export function createClient(
       // silently dropped a page question the caller had keyed "model".
       if (!wrapped && (key === "usage" || key === "model" || key === "id")) continue;
       const norm = normalizeAnswer(val);
-      if (norm) answers[key] = norm;
+      if (!norm) continue;
+      const probabilities = [norm.noul, norm.confidence, ...Object.values(norm.probabilities ?? {})];
+      if (probabilities.some((p) => p !== undefined && (!Number.isFinite(p) || p < 0 || p > 1)))
+        throw new DecisionError("Invalid decision probability for " + key);
+      answers[key] = norm;
     }
 
     // Never interpret absent safety answers from a new provider as permission.
     for (const prefix of ["", "next_"]) {
-      if (!questions[prefix+"sensitive"] || !answers[prefix+"operation"]) continue;
-      const risk = answers[prefix+"sensitive"]?.noul;
+      if (!questions[prefix + "sensitive"] || !answers[prefix + "operation"]) continue;
+      const risk = answers[prefix + "sensitive"]?.noul;
       if (risk === undefined || !Number.isFinite(risk) || risk < 0 || risk > 1)
         throw new DecisionError("Missing or invalid sensitivity probability");
     }
-
-    const usage = json?.usage || {};
-    const cost = typeof usage["cost"] === "number" ? usage["cost"] : 0;
-    state.spentUsd += cost;
-    state.requests += 1;
-    state.inputTokens += Number(usage["input_tokens"] ?? usage["prompt_tokens"] ?? 0) || 0;
-    state.resolvedModel = json?.model || cfg.model;
 
     const fullUsage: DecisionUsage = { ...usage, cost };
     return { answers, usage: fullUsage, model: state.resolvedModel, ms, raw: json };

@@ -11,6 +11,8 @@ Use a single `goal` and `success_criteria` for one outcome. Use `subgoals` for a
 
 ## Verify the right page
 
+For a fully observable finish condition, add an `assertions` array to the goal or individual leg. All entries must hold together. For example, combine `{"type":"url_param_equals","key":"page","value":"2"}` with `{"type":"element_visible","role":"link","name":"Previous"}`. Other checks include `url_equals`, `url_ends_with`, `text_contains`, `field_equals` and `checked`. Passing assertions can complete a leg without a model call, so cover the entire intended outcome. A final verification still fits after the last permitted action if time and spend allow.
+
 Attach `questions` to a leg for facts that will disappear after navigation. Read `subgoals[i].answers`. Put run-level questions on the plan for the last page reached. Check `answers_note` and the URL because a stopped run can answer from an intermediate page. A questions-only plan with no start URL reads the current page.
 
 Give each question a unique short key and enough context to stand alone. Avoid `verified`, `model`, `usage`, `id` and the suffix `__evidence`.

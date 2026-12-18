@@ -1,0 +1,27 @@
+{
+  "subgoals": [
+    {
+      "goal": "Open the skills/agent-browser directory in the main branch file list.",
+      "success_criteria": "The URL ends in /tree/main/skills/agent-browser and SKILL.md is listed."
+    },
+    {
+      "goal": "Open SKILL.md in this directory and read the rendered file on GitHub.",
+      "success_criteria": "The URL ends in /blob/main/skills/agent-browser/SKILL.md and the skill document is open."
+    }
+  ],
+  "questions": [
+    {
+      "key": "protocol",
+      "type": "choice",
+      "question": "Which protocol does the opening paragraph explicitly name for controlling Chrome/Chromium?",
+      "options": {
+        "webdriver": "WebDriver",
+        "cdp": "CDP",
+        "bidi": "WebDriver BiDi",
+        "unknown": "No protocol named or text unavailable"
+      }
+    }
+  ],
+  "max_steps": 4,
+  "max_ms": 45000
+}

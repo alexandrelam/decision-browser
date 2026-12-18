@@ -1,0 +1,6 @@
+{
+  "goal": "Open the linked article about the Java programming language.",
+  "success_criteria": "The URL ends in /wiki/Java_(programming_language) and the article is open",
+  "max_steps": 5,
+  "max_ms": 45000
+}

@@ -8,14 +8,28 @@
     "node": ">=22.13"
   },
   "scripts": {
+    "lint": "oxlint --deny-warnings src benchmarks examples",
+    "lint:fix": "oxlint --fix --deny-warnings src benchmarks examples",
+    "format": "oxfmt --write .",
+    "format:check": "oxfmt --check .",
+    "fix": "oxlint --fix src benchmarks examples && oxfmt --write .",
+    "typecheck": "tsc --noEmit",
+    "check": "npm run lint && npm run format:check && npm run typecheck && npm test",
     "start": "node --experimental-strip-types src/cli.ts",
-    "test": "node --experimental-strip-types src/test/navigator.test.ts && node --experimental-strip-types --test src/test/adapter.test.ts",
+    "test": "node --experimental-strip-types src/test/navigator.test.ts && node --experimental-strip-types --test src/test/adapter.test.ts src/test/reliability.test.ts",
     "smoke": "node --experimental-strip-types src/test/smoke.ts",
     "demo": "node --experimental-strip-types src/test/smoke.ts --local",
-    "live": "node --experimental-strip-types src/test/smoke.ts --live"
+    "live": "node --experimental-strip-types src/test/smoke.ts --live",
+    "benchmark": "node --experimental-strip-types benchmarks/runner.ts"
   },
   "dependencies": {
     "agent-browser": "0.45.1",
     "zod": "3.25.76"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "oxfmt": "0.83.0",
+    "oxlint": "1.98.0",
+    "typescript": "5.9.3"
   }
 }

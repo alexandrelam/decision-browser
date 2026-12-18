@@ -1,0 +1,10 @@
+{
+  "goal": "Open the LICENSE file in the main branch file list.",
+  "success_criteria": "The repository LICENSE file is open on its own page.",
+  "max_steps": 5,
+  "max_ms": 45000,
+  "assertions": [
+    { "type": "url_ends_with", "value": "/blob/main/LICENSE" },
+    { "type": "text_contains", "value": "Apache License" }
+  ]
+}

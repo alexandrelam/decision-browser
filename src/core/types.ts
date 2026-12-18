@@ -16,10 +16,7 @@ export interface ToolResult {
   isError?: boolean | undefined;
 }
 
-/**
- * How the loop reaches the browser: host/tool-runtime.ts's callTool in
- * production, a fake in the tests.
- */
+/** Session-bound browser operations, also injectable for tests. */
 export type CallTool = (name: string, args: ToolArgs) => Promise<ToolResult | string>;
 
 /** One tool call planned for an operation: [tool name, its arguments]. */
@@ -83,6 +80,7 @@ export interface ScrollState {
 
 /** One look at a tab. */
 export interface Observation {
+  visibleText?: string;
   url: string;
   title: string;
   rows: Row[];

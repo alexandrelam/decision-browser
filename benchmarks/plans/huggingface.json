@@ -1,0 +1,6 @@
+{
+  "goal": "Open the model directory from the homepage.",
+  "success_criteria": "The URL ends in /models and the page contains Tasks",
+  "max_steps": 5,
+  "max_ms": 45000
+}

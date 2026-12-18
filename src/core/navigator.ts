@@ -1,29 +1,17 @@
+import { buildRequest, answersFor } from "../prompts/navigation.ts";
+import { validate, PLACEHOLDER } from "./validation.ts";
+import { domainAllowed, hostOf, urlContradicts, navigatesAway } from "./verification.ts";
+export { buildRequest, answersFor } from "../prompts/navigation.ts";
+export { validate, valueFitsField, defaultOption } from "./validation.ts";
+export { domainAllowed, hostOf, urlContradicts, navigatesAway } from "./verification.ts";
+import { boundedRun } from "./budgets.ts";
+import { matches, type Assertion } from "./verification.ts";
+import { retryTarget } from "./recovery.ts";
 // The caller supplies the plan and values. The decision model chooses an operation
 // and target per step. The navigator validates both before invoking the browser.
 
-import {
-  observe,
-  hasBrowserTools,
-  observationSignature,
-  type ObserveOptions,
-  isToolError,
-  resultText,
-  usableRows,
-} from "./observe.ts";
-import {
-  OPERATIONS,
-  availableOperations,
-  isCompatible,
-  looksSensitive,
-  planToolCalls,
-  rowLabel,
-  SUBMITTING_OPERATIONS,
-  TARGET_HEADS,
-  DEMOTIONS,
-  targetHead,
-  namesAgree,
-  isOperation,
-} from "./actions.ts";
+import { observe, observationSignature, type ObserveOptions, isToolError, resultText, usableRows } from "./observe.ts";
+import { planToolCalls, rowLabel, SUBMITTING_OPERATIONS, targetHead } from "./actions.ts";
 import { shortlistRows, renderRow } from "./shortlist.ts";
 import {
   buildGraph,
@@ -38,7 +26,7 @@ import {
 import { termsFrom, lexicalScore, prefilter } from "./relevance.ts";
 import { buildQuestions, questionsError, compactAnswer } from "./questions.ts";
 import { EVIDENCE_SUFFIX, splitPassages, numberedText, evidenceQuestions, pickEvidence } from "./evidence.ts";
-import { MAX_CHOICES } from "./config.ts";
+
 import { createTrace } from "./trace.ts";
 import { BudgetExceeded } from "./client.ts";
 import { errorMessage } from "../errors.ts";
@@ -59,12 +47,11 @@ import type {
   Observation,
   PlannedCall,
   Row,
-  RowOption,
-  ScrollState,
 } from "./types.ts";
 
 /** One leg of a run, normalized from either input shape. */
 export interface Subgoal {
+  assertions?: Assertion[];
   goal: string | undefined;
   successCriteria: string | undefined;
   values: Record<string, string>;
@@ -82,6 +69,7 @@ export type SubgoalInput = Partial<SubgoalArgs> & { successCriteria?: string | u
  * spellings and the per-call step cap that internal callers pass.
  */
 export interface NavigateInput {
+  assertions?: Assertion[];
   tabId: number;
   goal?: string | undefined;
   success_criteria?: string | undefined;
@@ -148,9 +136,6 @@ interface RunContext {
   deadline: number;
   decisionNo: number;
   actionNo: number;
-  browserMs: number;
-  decisionMs: number;
-  settleMs: number;
   /** When a page too big for one request is explored region by region. */
   explore: ExploreMode;
 }
@@ -263,32 +248,6 @@ export interface DecideOnceResult {
 
 type ObserveOutcome = { obs: Observation; failure: null } | { obs: Observation | null; failure: Failure };
 
-const NONE = "NONE";
-
-// How sure the model must be to type a value into a field whose name shares no word
-// with the value's label. An optional leg asked to type into a comment box, on
-// a page without one, typed into an unrelated field at 0.65, which passed the
-// ordinary gate.
-const MISMATCH_CONFIDENCE = 0.85;
-
-/**
- * Does the field look like the one the value's label names? True when a word
- * of the label appears in the field's name or section, or when there is
- * nothing to compare (a short key like "q", an unnamed field).
- */
-export function valueFitsField(key: string, row: Row | null | undefined): boolean {
-  const label = `${row?.name ?? ""} ${row?.section ?? ""}`;
-  // Whole words, not substrings: "add" from "Add a comment" is not in
-  // "Shipping address". Hyphens are also read joined, so "E-mail" is "email".
-  const words = termsFrom(label, label.replace(/[-_.]/g, ""));
-  const terms = [...termsFrom(key, key.replace(/[-_.]/g, ""))];
-  if (!terms.length || !words.size) return true;
-  // Or a shared five-letter stem, so "settings" meets "setting".
-  const stem = (w: string) => (w.length >= 5 ? w.slice(0, 5) : w);
-  const stems = new Set([...words].map(stem));
-  return terms.some((t) => words.has(t) || (t.length >= 5 && stems.has(stem(t))));
-}
-
 // How many times one subgoal may recover from a failure on its own before it
 // hands back. Each recovery is a fresh look at the page and a fresh decision,
 // so this bounds the extra decision requests a flaky page can cost.
@@ -296,440 +255,6 @@ const MAX_RECOVERIES = 2;
 
 // The longest one WAIT holds for the page to change before the model looks again.
 const WAIT_MS = 5000;
-
-/**
- * Will activating this href replace the document?
- *
- * A same-page fragment does not navigate; anything else does. Used to decide
- * what "the action landed" means for a CLICK — see the settle check below.
- */
-export function navigatesAway(href: string | null | undefined, currentUrl: string): boolean {
-  if (!href) return false;
-  try {
-    const target = new URL(href, currentUrl);
-    const here = new URL(currentUrl);
-    return target.origin !== here.origin || target.pathname !== here.pathname || target.search !== here.search;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Does the page's URL contradict what the success criteria say it contains?
- *
- * `satisfied` is the model's reading of the page, and the page it reads is controls
- * plus a short excerpt, not the address bar. Asked whether "tagfilter=mobile
- * edit in the URL" held, it said yes on a URL with no tagfilter at all, and
- * the leg finished without clicking. When the criteria spell out key=value in
- * the URL, that part can be checked exactly, so it is: a mismatch overrides
- * the model. Anything the criteria say in prose is still left to the model.
- *
- * Returns the first mismatch as a sentence, or null when nothing contradicts.
- */
-export function urlContradicts(criteria: string | null | undefined, url: string): string | null {
-  if (!criteria || !/\burl\b/i.test(criteria)) return null;
-  let params: URLSearchParams;
-  try {
-    params = new URL(url).searchParams;
-  } catch {
-    return null;
-  }
-  const loose = (v: string) => v.replace(/\+/g, " ").trim().toLowerCase();
-  for (const [, key = "", raw = ""] of criteria.matchAll(/([A-Za-z_][\w.-]*)=("[^"]*"|'[^']*'|[^\s,;)]+)/g)) {
-    const want = loose(raw.replace(/^["']|["']$/g, ""));
-    const got = params.get(key);
-    // A prefix is enough: "tagfilter=mobile edit" parses as tagfilter=mobile.
-    if (got === null || !loose(got).startsWith(want)) {
-      return `the success criteria require ${key}=${want} in the URL, and the URL has ${got === null ? `no ${key}` : `${key}=${loose(got)}`}`;
-    }
-  }
-  return null;
-}
-
-export function hostOf(url: string | null | undefined): string {
-  try {
-    return new URL(url ?? "").hostname;
-  } catch {
-    return "";
-  }
-}
-
-export function domainAllowed(
-  url: string | null | undefined,
-  cfg: Pick<DecisionConfig, "allowedDomains" | "blockedDomains">,
-): boolean {
-  const host = hostOf(url);
-  if (!host) return true;
-  const matches = (d: string) => host === d || host.endsWith(`.${d}`);
-  if (cfg.blockedDomains?.some(matches)) return false;
-  // null means no allowlist at all. An empty array is an allowlist that permits
-  // nothing, which is a legitimate way to switch the loop off for a session.
-  if (cfg.allowedDomains === null || cfg.allowedDomains === undefined) return true;
-  return cfg.allowedDomains.some(matches);
-}
-
-// An option that only asks to be replaced: "Select…", "-- choose --", "".
-const PLACEHOLDER = /^(|select\b.*|choose\b.*|pick\b.*|--.*|none|n\/a)$/i;
-
-/**
- * The option fill_defaults picks for a native select given no value: the
- * first one that is a real choice and is not already chosen. Undefined when
- * there is none, in which case the step still asks the caller for a value.
- */
-export function defaultOption(row: Row | null | undefined): RowOption | undefined {
-  return (row?.options ?? []).find(
-    (o) => !o.selected && (o.value ?? "").trim() !== "" && !PLACEHOLDER.test((o.label ?? "").trim()),
-  );
-}
-
-const DEFAULTS_NOTE =
-  "Any valid option is acceptable for a choice field (select, combobox, radio, checkbox) that has no provided value. Free text still needs a provided value.";
-
-/**
- * Build the decision request for one step: the state it reasons over and the four
- * questions, which are answered in parallel inside a single round trip.
- *
- * Rows are addressed as e1..eN, not as ref_N. The mapping back to refs stays in
- * this process, so a ref the model was not offered cannot come back out of it.
- */
-export function buildRequest(
-  obs: Pick<Observation, "url" | "title" | "excerpt"> & Partial<Observation>,
-  rows: Row[],
-  {
-    goal,
-    successCriteria,
-    values,
-    fillDefaults = false,
-    history = [],
-  }: {
-    goal: string | undefined;
-    successCriteria: string | undefined;
-    values?: Record<string, string> | undefined;
-    fillDefaults?: boolean;
-    history?: unknown[];
-  },
-  next: Subgoal | null = null,
-): StepRequest {
-  const idMap = new Map<string, Row>();
-  // Last line of defence against the provider's 255-option ceiling. The config
-  // clamp normally keeps us well under it; this makes a malformed request
-  // impossible to construct even from a caller that built its own cfg.
-  const capped = rows.slice(0, MAX_CHOICES);
-  const elements = capped.map((row, i) => {
-    const id = `e${i + 1}`;
-    idMap.set(id, row);
-    return renderRow(row, id);
-  });
-
-  const valueKeys = Object.keys(values || {});
-
-  // `elements` looks like a duplicate of the target question's criteria and is
-  // not. Removing it to halve the payload was tried and reverted on 2026-09-25:
-  // the criteria only describe the options for the TARGET question, so the
-  // state listing is the only page context the OPERATION question ever sees.
-  // Without it the model picked TYPE_TEXT three times in a row on a field it had
-  // already filled, and a task that had been finishing in four steps escalated.
-  const state: Record<string, unknown> = {
-    goal,
-    success_criteria: successCriteria,
-    url: obs.url,
-    title: obs.title,
-    page_excerpt: obs.excerpt,
-    elements,
-    values: valueKeys,
-  };
-  // What this leg already did. Without it every decision is made from scratch,
-  // and on the audited admin page the model clicked "New product" three times in a
-  // row because each look at the open form still read as "not open yet".
-  if (history.length) state.history = history;
-  if (fillDefaults) state.defaults = DEFAULTS_NOTE;
-
-  const questions = goalQuestions(idMap, obs.scroll, { successCriteria, values }, "", "");
-
-  // Speculative questions for the NEXT subgoal, answered on this same page.
-  //
-  // A third of all decisions in the audited Wikipedia chain did nothing but
-  // notice that a leg had finished; the next leg then observed the same page
-  // and asked again. Questions in one request are evaluated in parallel, so
-  // asking the next leg's questions here costs tokens, not time — and when
-  // `satisfied` passes, the next leg's first action is already decided.
-  // When it does not pass, the next_* answers are simply ignored.
-  if (next) {
-    const preamble =
-      `Assume the current goal is already complete. The NEXT goal is: ${next.goal}. ` +
-      `Its success criteria: ${next.successCriteria}. ` +
-      (next.fillDefaults ? `${DEFAULTS_NOTE} ` : "") +
-      `Answer for that NEXT goal. `;
-    Object.assign(questions, goalQuestions(idMap, obs.scroll, next, "next_", preamble));
-  }
-
-  return { state, questions, idMap };
-}
-
-/**
- * The questions that decide one step toward one goal, keyed with `prefix`.
- * The current goal is carried by `state`; a prefixed goal carries its own
- * description in `preamble`, because state can only describe one.
- */
-function goalQuestions(
-  idMap: Map<string, Row>,
-  scroll: ScrollState | null | undefined,
-  { successCriteria, values }: { successCriteria: string | undefined; values?: Record<string, string> | undefined },
-  prefix: string,
-  preamble: string,
-): DecisionQuestions {
-  const ops = availableOperations([...idMap.values()], scroll);
-  const valueKeys = Object.keys(values || {});
-
-  const operationCriteria: Record<string, string> = {};
-  for (const op of ops) operationCriteria[op] = OPERATIONS[op].description;
-
-  const questions: DecisionQuestions = {
-    [`${prefix}operation`]: {
-      type: "choice",
-      instructions: `${preamble}What single operation should the browser agent take next to advance the goal? Choose DONE only if the success criteria are already visibly met on this page.`,
-      criteria: operationCriteria,
-    },
-  };
-
-  // One head per kind of operation, each listing only the rows it can act on
-  // (see TARGET_HEADS). A head with no legal rows is omitted: a Choice needs
-  // something to choose between, and an empty criteria object is malformed.
-  //
-  // renderRow is the single row renderer, so what the model chooses between carries
-  // the same detail the state listing does (value, type, options).
-  for (const [head, spec] of Object.entries(TARGET_HEADS)) {
-    const criteria: Record<string, string> = {};
-    for (const [id, row] of idMap) {
-      if (isCompatible(spec.accepts, row)) criteria[id] = renderRow(row, id);
-    }
-    if (Object.keys(criteria).length === 0) continue;
-    questions[`${prefix}${head}`] = {
-      type: "choice",
-      instructions: `${preamble}${spec.instructions}`,
-      criteria,
-    };
-  }
-
-  if (valueKeys.length > 0) {
-    const valueCriteria: Record<string, string> = { [NONE]: "None of the provided values belongs in this field" };
-    for (const k of valueKeys) valueCriteria[k] = `The value provided under "${k}"`;
-    questions[`${prefix}value_key`] = {
-      type: "choice",
-      instructions: `${preamble}If the operation types or selects, which provided value belongs in the target field?`,
-      criteria: valueCriteria,
-    };
-  }
-
-  // Asked on every step, not only when the model volunteers DONE.
-  //
-  // Questions in one Decisions request are evaluated in parallel, so this costs
-  // essentially nothing — and it removes two round trips per task: the step the model
-  // used to spend choosing DONE, and the separate confirmation request that
-  // followed it. On a 4-step task those were 2 of the 5 decision requests.
-  //
-  // It also means completion is noticed the moment it happens, including when
-  // the goal is already met on arrival.
-  questions[`${prefix}satisfied`] = {
-    type: "noul",
-    instructions: `Judging only by what is on this page right now, are these success criteria met: ${successCriteria}`,
-    criteria: {
-      true: "The criteria are visibly satisfied by the current page",
-      false: "They are not satisfied yet",
-    },
-  };
-
-  questions[`${prefix}sensitive`] = {
-    type: "noul",
-    instructions: `${preamble}Would performing this action have a destructive, financial or otherwise irreversible effect?`,
-    criteria: {
-      true: "It pays, deletes, sends, publishes, submits or otherwise commits something that cannot simply be undone",
-      false: "It only navigates, reads, filters or fills in a field, and is safe to undo",
-    },
-  };
-
-  return questions;
-}
-
-/** The answers to one goal's questions, with `prefix` stripped off the keys. */
-export function answersFor(answers: Answers, prefix: string): Answers {
-  if (!prefix) return answers;
-  const out: Answers = {};
-  for (const [k, v] of Object.entries(answers || {})) {
-    if (k.startsWith(prefix)) out[k.slice(prefix.length)] = v;
-  }
-  return out;
-}
-
-/**
- * Apply every deterministic check to the model's answers.
- *
- * Never skipped, and deliberately ordered so the cheapest structural failures
- * (unknown operation, unknown ref) are caught before the judgement calls.
- */
-export function validate(
-  answers: Answers,
-  idMap: Map<string, Row>,
-  cfg: Pick<DecisionConfig, "minConfidence" | "sensitiveThreshold">,
-  {
-    allowSensitive,
-    values,
-    fillDefaults = false,
-  }: { allowSensitive?: boolean | undefined; values?: Record<string, string> | undefined; fillDefaults?: boolean },
-): Verdict {
-  const opAns = answers["operation"];
-  if (!opAns?.choice || !isOperation(opAns.choice)) {
-    return { ok: false, status: "needs_help", reason: `The model returned an unknown operation: ${opAns?.choice}` };
-  }
-  let operation: Operation = opAns.choice;
-  let spec = OPERATIONS[operation];
-  let demotedFrom: Operation | null = null;
-
-  if (operation === "BLOCKED") {
-    return {
-      ok: false,
-      status: "blocked",
-      operation,
-      reason: "The model reports no offered operation can advance the goal from this page.",
-    };
-  }
-
-  let row: Row | null = null;
-  let confidence = opAns.confidence ?? 0;
-
-  // Unsure whether the page is finished or still coming in: wait and look
-  // again. Waiting touches nothing, so doubt about it is no reason to hand
-  // back. The first real run stopped after 5 s of a 240 s budget, with WAIT
-  // at 0.62 against DONE at 0.38, while a report was still being built.
-  if ((operation === "WAIT" || operation === "DONE") && confidence < cfg.minConfidence) {
-    return {
-      ok: true,
-      operation: "WAIT",
-      row: null,
-      value: undefined,
-      confidence,
-      sensitive: false,
-      demotedFrom: operation === "DONE" ? "DONE" : null,
-    };
-  }
-
-  if (spec.needsTarget) {
-    const head = targetHead(operation);
-    const targetAns = head ? answers[head] : undefined;
-    row = (targetAns?.choice ? idMap.get(targetAns.choice) : null) ?? null;
-    if (!targetAns || !row) {
-      return {
-        ok: false,
-        status: "needs_help",
-        operation,
-        reason: `The model chose target "${targetAns?.choice}", which is not in this observation.`,
-      };
-    }
-    // Still checked: a head is shared by operations with different rules
-    // (TYPE_AND_SUBMIT refuses a combobox that TYPE_TEXT accepts).
-    if (!isCompatible(operation, row)) {
-      const lesser = DEMOTIONS[operation];
-      if (!lesser || !isCompatible(lesser, row)) {
-        return {
-          ok: false,
-          status: "needs_help",
-          operation,
-          reason: `Operation ${operation} is not valid on ${rowLabel(row)}.`,
-        };
-      }
-      // Both operations say "act on this field through this head"; they differ
-      // only in the part the element refuses. So the mass the model split between
-      // them is all confidence in the part that survives.
-      confidence = (opAns.probabilities?.[operation] ?? opAns.confidence ?? 0) + (opAns.probabilities?.[lesser] ?? 0);
-      demotedFrom = operation;
-      operation = lesser;
-      spec = OPERATIONS[operation];
-    }
-    // Every option in the head is legal for its operation, so the chosen
-    // option's probability already is the confidence in the target given the
-    // operation. Nothing is left to renormalize.
-    const targetConfidence =
-      (targetAns.choice !== undefined ? targetAns.probabilities?.[targetAns.choice] : undefined) ??
-      targetAns.confidence ??
-      0;
-
-    // The step is only as certain as its least certain half: a confident
-    // operation aimed at a coin-flip target is not a confident action.
-    confidence = Math.min(confidence, targetConfidence);
-  }
-
-  if (confidence < cfg.minConfidence) {
-    return {
-      ok: false,
-      status: "needs_help",
-      operation,
-      row,
-      confidence,
-      reason: `Confidence ${confidence.toFixed(2)} is below the ${cfg.minConfidence} threshold for ${operation}${row ? ` on ${rowLabel(row)}` : ""}.`,
-    };
-  }
-
-  const sensitiveByModel = (answers["sensitive"]?.noul ?? 0) > cfg.sensitiveThreshold;
-  const sensitiveByLabel = looksSensitive(row);
-  if ((sensitiveByModel || sensitiveByLabel) && !allowSensitive) {
-    return {
-      ok: false,
-      status: "needs_help",
-      operation,
-      row,
-      confidence,
-      sensitive: true,
-      reason: `Refusing a possibly irreversible action: ${operation} on ${rowLabel(row)} (model p=${(answers["sensitive"]?.noul ?? 0).toFixed(2)}${sensitiveByLabel ? ", label matched a sensitive keyword" : ""}). Re-run with allow_sensitive: true, or do this step yourself.`,
-    };
-  }
-
-  let value: string | undefined;
-  if (spec.needsValue) {
-    const key = answers["value_key"]?.choice;
-    const provided =
-      key !== undefined && key !== NONE && values && Object.hasOwn(values, key) ? values[key] : undefined;
-    const fits = provided !== undefined;
-    // Choice fields only. A select's options are the page's own values, so
-    // picking one invents nothing; a text field would need the model to write text,
-    // which it never does.
-    const fallback = !fits && fillDefaults && operation === "SELECT" ? defaultOption(row) : undefined;
-    if (fallback) {
-      return {
-        ok: true,
-        operation,
-        row,
-        value: fallback.value,
-        confidence,
-        sensitive: sensitiveByModel || sensitiveByLabel,
-        demotedFrom,
-        defaulted: true,
-      };
-    }
-    if (!fits) {
-      return {
-        ok: false,
-        status: "needs_value",
-        operation,
-        row,
-        confidence,
-        reason: `${operation} needs a value for ${rowLabel(row)} (role ${row?.role || "unknown"}${row?.type ? `, type ${row.type}` : ""}), and none of the provided values fits. Supply one in \`values\` and call again.`,
-      };
-    }
-    if (key !== undefined && !valueFitsField(key, row) && confidence < MISMATCH_CONFIDENCE) {
-      return {
-        ok: false,
-        status: "needs_help",
-        operation,
-        row,
-        confidence,
-        reason: `The value for "${key}" does not look like it belongs in ${rowLabel(row)}, and The model was only ${confidence.toFixed(2)} sure (${MISMATCH_CONFIDENCE} needed when the names do not match). The field "${key}" may not be on this page.`,
-      };
-    }
-    value = provided;
-  }
-
-  return { ok: true, operation, row, value, confidence, sensitive: sensitiveByModel || sensitiveByLabel, demotedFrom };
-}
 
 async function observeOrFail(
   callTool: CallTool,
@@ -782,6 +307,9 @@ export async function decideOnce(
   args: DecideArgs & { fill_defaults?: boolean | undefined },
 ): Promise<DecideOnceResult> {
   const { tabId, goal, success_criteria: successCriteria, values, allow_sensitive } = args;
+  const budget = boundedRun(callTool, client, cfg.maxMs);
+  callTool = budget.call;
+  client = budget.client;
   const fillDefaults = Boolean(args.fill_defaults);
   const observed = await observeOrFail(callTool, tabId, cfg);
   if (observed.failure) return { status: observed.failure.status, reason: observed.failure.reason };
@@ -798,23 +326,16 @@ export async function decideOnce(
   const first = buildRequest(obs, short.rows, { goal, successCriteria, values, fillDefaults });
   let idMap = first.idMap;
   const firstRes = await client.decide(first.state, first.questions);
-  let { answers, ms } = firstRes;
+  let { answers } = firstRes;
   let verdict = validate(answers, idMap, cfg, { allowSensitive: allow_sensitive, values, fillDefaults });
   // The same second look the loop takes before handing back (decideExplored).
   let explored = false;
-  if (
-    !verdict.ok &&
-    (verdict.status === "blocked" || (verdict.confidence ?? 1) < cfg.minConfidence) &&
-    hasBrowserTools(callTool)
-  ) {
+  if (!verdict.ok && (verdict.status === "blocked" || (verdict.confidence ?? 1) < cfg.minConfidence)) {
     const ctx: RunContext = {
       obs,
       deadline: Date.now() + cfg.maxMs,
       decisionNo: 0,
       actionNo: 0,
-      browserMs: 0,
-      decisionMs: 0,
-      settleMs: 0,
       explore: "auto",
     };
     const sub: Subgoal = { goal, successCriteria, values: values ?? {}, fillDefaults };
@@ -822,7 +343,6 @@ export async function decideOnce(
       allowSensitive: Boolean(allow_sensitive),
       history: [],
     });
-    ms += ctx.decisionMs;
     if (deeper && (deeper.verdict.ok || (deeper.verdict.confidence ?? 0) > (verdict.confidence ?? 0))) {
       ({ obs, short, answers, verdict } = deeper);
       idMap = deeper.request.idMap;
@@ -852,9 +372,9 @@ export async function decideOnce(
     truncated: obs.truncated,
     url: obs.url,
     title: obs.title,
-    decision_ms: ms,
+    decision_ms: budget.timing().decision_ms,
     ...(explored ? { explored: true } : {}),
-    usage: firstRes.usage,
+    usage: { ...firstRes.usage, ...client.totals },
   };
 }
 
@@ -862,6 +382,7 @@ export async function decideOnce(
 export function normalizeSubgoals(args: Omit<NavigateInput, "tabId">): Subgoal[] {
   if (Array.isArray(args.subgoals) && args.subgoals.length) {
     return args.subgoals.map((sg): Subgoal => ({
+      ...(sg.assertions ? { assertions: sg.assertions } : {}),
       goal: sg.goal,
       successCriteria: sg.success_criteria ?? sg.successCriteria,
       values: sg.values ?? args.values ?? {},
@@ -872,6 +393,7 @@ export function normalizeSubgoals(args: Omit<NavigateInput, "tabId">): Subgoal[]
   }
   return [
     {
+      ...(args.assertions ? { assertions: args.assertions } : {}),
       goal: args.goal,
       successCriteria: args.success_criteria ?? args.successCriteria,
       values: args.values ?? {},
@@ -1014,20 +536,17 @@ async function runSubgoal(
   // Treating it as terminal ended a task that was otherwise succeeding. A
   // domain refusal is a decision, not a failure, so it is never retried.
   const observeNow = async (): Promise<ObserveOutcome> => {
-    const t = Date.now();
-    const settleBefore = ctx.settleMs;
     let r = await observeOrFail(callTool, tabId, cfg);
     for (let attempt = 0; attempt < 2 && r.failure && !r.obs; attempt++) {
-      await settle(callTool, tabId, ctx, { expect: "wait", timeoutMs: 200 * (attempt + 1) }, 400 * (attempt + 1));
+      await settle(callTool, tabId, { expect: "wait", timeoutMs: 200 * (attempt + 1) });
       r = await observeOrFail(callTool, tabId, cfg);
     }
-    // The retry backoff is settle time, not browser time; count it once.
-    ctx.browserMs += Date.now() - t - (ctx.settleMs - settleBefore);
     return r;
   };
 
-  for (let n = 1; n <= maxSteps; n++) {
-    if (Date.now() > ctx.deadline) {
+  // Verification does not spend an action. Recovery attempts have a separate cap.
+  for (let n = 1; n <= maxSteps + MAX_RECOVERIES + 1; n++) {
+    if (Date.now() >= ctx.deadline) {
       return stop("limit_reached", `Time limit reached after ${steps.length} steps of this subgoal.`, { fatal: true });
     }
     const stepStart = Date.now();
@@ -1045,12 +564,18 @@ async function runSubgoal(
     if (!obs) {
       const { obs: fresh, failure } = await observeNow();
       if (failure) {
-        if (fresh) ctx.obs = fresh;
+        ctx.obs = null;
         return stop(failure.status, failure.reason, { fatal: true });
       }
       obs = fresh;
     }
     ctx.obs = obs;
+    if (
+      sub.assertions?.length &&
+      !urlContradicts(successCriteria, obs.url) &&
+      sub.assertions.every((a) => matches(a, obs!))
+    )
+      return stop("done", null, { satisfied: 1 });
 
     let short,
       request,
@@ -1089,7 +614,6 @@ async function runSubgoal(
         answers = res.answers;
         decisionMs = res.ms;
         inputTokens = tokensOf(res.usage);
-        ctx.decisionMs += decisionMs;
       } catch (err) {
         if (err instanceof BudgetExceeded) return stop("limit_reached", err.message, { fatal: true });
         return stop("needs_help", `Decision request failed: ${errorMessage(err)}`);
@@ -1107,7 +631,6 @@ async function runSubgoal(
       (verdict.status === "blocked" || (verdict.confidence ?? 1) < cfg.minConfidence) &&
       (answers.satisfied?.noul ?? 0) <= 0.5 &&
       ctx.explore !== "never" &&
-      hasBrowserTools(callTool) &&
       !explored.has(observationSignature(obs))
     ) {
       explored.add(observationSignature(obs));
@@ -1132,7 +655,7 @@ async function runSubgoal(
     }
 
     const contradiction = urlContradicts(successCriteria, obs.url);
-    const satisfied = contradiction ? 0 : (answers.satisfied?.noul ?? 0);
+    const satisfied = sub.assertions?.length || contradiction ? 0 : (answers.satisfied?.noul ?? 0);
 
     trace.step({
       i,
@@ -1165,19 +688,28 @@ async function runSubgoal(
       });
     }
 
+    if (steps.length >= maxSteps)
+      return stop("limit_reached", "Step limit of " + maxSteps + " reached for this subgoal.");
+    if (sub.assertions?.length && (answers.satisfied?.noul ?? 0) > 0.5)
+      return stop(
+        "needs_help",
+        "Model reported completion but required assertions failed: " +
+          sub.assertions
+            .filter((a) => !matches(a, obs))
+            .map((a) => a.type)
+            .join(", "),
+      );
     if (!verdict.ok) return stop(verdict.status, verdict.reason);
+    if (
+      verdict.operation === "CLICK" &&
+      verdict.row?.href &&
+      (!URL.canParse(verdict.row.href, obs.url) || !domainAllowed(new URL(verdict.row.href, obs.url).href, cfg))
+    )
+      return stop("blocked", "Destination outside the permitted domains.", { fatal: true });
 
     if (verdict.operation === "DONE") {
       // The model says finished, the page says otherwise — exactly the disagreement
       // success_criteria exists to catch. DONE is now a signal, not a gate.
-      steps.push({
-        i: ++ctx.actionNo,
-        operation: "DONE",
-        target_ref: null,
-        target_label: "",
-        confidence: verdict.confidence,
-        ms: Date.now() - stepStart,
-      });
       unchangedStreak++;
       ctx.obs = null;
       if (unchangedStreak >= 2) {
@@ -1220,36 +752,39 @@ async function runSubgoal(
     // Act. A ref can go stale between the observation and here — the decision call
     // sits in between — so a ref failure re-observes and retries the same
     // operation once against the row that now carries that label.
-    const actStart = Date.now();
     // A WAIT never outlasts the call's own budget: leave a second for the
     // decision that follows it.
     const waitMs = Math.max(250, Math.min(WAIT_MS, ctx.deadline - Date.now() - 1000));
+    if (Date.now() >= ctx.deadline) return stop("limit_reached", "Time limit reached.", { fatal: true });
     let acted = await runCalls(
       callTool,
       planToolCalls(verdict.operation, verdict.row, verdict.value, tabId, {
-        browserTools: hasBrowserTools(callTool),
         waitMs,
       }),
     );
     // A covered target is not stale: re-finding it by name returns the same
     // covered element, so it goes straight back as the failure it is.
-    const target = verdict.row;
-    if (
-      target &&
-      acted.error &&
-      !/covered:/.test(acted.error) &&
-      /stale:|ref_\d+|not found|garbage collected/i.test(acted.error)
-    ) {
-      const { obs: retryObs } = await observeNow();
-      const again = retryObs?.rows.find((r) => r.role === target.role && namesAgree(r.name, target.name));
-      if (again) {
-        acted = await runCalls(
-          callTool,
-          planToolCalls(verdict.operation, again, verdict.value, tabId, { browserTools: hasBrowserTools(callTool), waitMs }),
-        );
+    let target = verdict.row;
+    if (target && acted.error && !/covered:/.test(acted.error) && /stale:/i.test(acted.error)) {
+      const retry = await observeNow();
+      if (retry.failure) {
+        ctx.obs = null;
+        return stop(retry.failure.status, retry.failure.reason, { fatal: true });
+      }
+      const again = retryTarget(obs, retry.obs, target, verdict.operation);
+      if (
+        again &&
+        !verdict.sensitive &&
+        !SUBMITTING_OPERATIONS.has(verdict.operation) &&
+        recovered.length < MAX_RECOVERIES
+      ) {
+        target = again;
+        recovered.push("Revalidated a stale target on the same page");
+        acted = await runCalls(callTool, planToolCalls(verdict.operation, again, verdict.value, tabId, { waitMs }));
       }
     }
-    ctx.browserMs += Date.now() - actStart;
+    if (acted.error && (verdict.sensitive || SUBMITTING_OPERATIONS.has(verdict.operation)))
+      return stop("needs_help", "Submission outcome uncertain. Verify before retrying.", { fatal: true });
     if (acted.error) {
       // Look again and decide again. The page usually re-rendered or moved
       // under the action, and the new decision is made on what is there now.
@@ -1258,7 +793,7 @@ async function runSubgoal(
       if (!canRecover(`${verdict.operation} on ${rowLabel(verdict.row)} failed: ${acted.error}`)) {
         return stop("needs_help", `The action failed: ${acted.error}`);
       }
-      await settle(callTool, tabId, ctx, { expect: "wait", timeoutMs: 300 }, 300);
+      await settle(callTool, tabId, { expect: "wait", timeoutMs: 300 });
       ctx.obs = null;
       continue;
     }
@@ -1266,8 +801,8 @@ async function runSubgoal(
     steps.push({
       i: ++ctx.actionNo,
       operation: verdict.operation,
-      target_ref: verdict.row?.ref ?? null,
-      target_label: rowLabel(verdict.row),
+      target_ref: target?.ref ?? null,
+      target_label: rowLabel(target),
       confidence: Number(verdict.confidence.toFixed(3)),
       ...(verdict.demotedFrom ? { demoted_from: verdict.demotedFrom } : {}),
       ...(verdict.defaulted ? { defaulted_value: verdict.value } : {}),
@@ -1280,7 +815,7 @@ async function runSubgoal(
     if (verdict.operation === "WAIT") {
       const waited = await observeNow();
       if (waited.failure) {
-        if (waited.obs) ctx.obs = waited.obs;
+        ctx.obs = null;
         return stop(waited.failure.status, waited.failure.reason, { fatal: true });
       }
       const sig = observationSignature(waited.obs);
@@ -1335,32 +870,25 @@ async function runSubgoal(
     // URL, and must not cost more than the old 1.2 s poll did. Other actions
     // get two short re-checks for a page that updates after a fetch.
     const onCombobox = verdict.operation === "TYPE_TEXT" && (verdict.row?.role || "").toLowerCase() === "combobox";
-    await settle(
-      callTool,
-      tabId,
-      ctx,
-      {
-        expect: expectsNavigation ? "navigation" : onCombobox ? "combobox" : "dom",
-        fromUrl: beforeUrl,
-        ref: verdict.row?.ref,
-        timeoutMs: 2000,
-      },
-      0,
-    );
+    await settle(callTool, tabId, {
+      expect: expectsNavigation ? "navigation" : onCombobox ? "combobox" : "dom",
+      fromUrl: beforeUrl,
+      ref: verdict.row?.ref,
+      timeoutMs: 2000,
+    });
     let outcome = await observeNow();
-    const browserTools = hasBrowserTools(callTool);
-    const rechecks = !browserTools ? 4 : expectsNavigation ? 1 : 2;
+    const rechecks = expectsNavigation ? 1 : 2;
     for (let check = 0; check < rechecks && !outcome.failure && !settled(outcome.obs); check++) {
-      await settle(callTool, tabId, ctx, { expect: "wait", timeoutMs: 250 }, 300);
+      await settle(callTool, tabId, { expect: "wait", timeoutMs: 250 });
       outcome = await observeNow();
     }
     if (outcome.failure) {
-      if (outcome.obs) ctx.obs = outcome.obs;
+      ctx.obs = null;
       return stop(outcome.failure.status, outcome.failure.reason, { fatal: true });
     }
     let after = outcome.obs;
     let sig = observationSignature(after);
-    if (lastSignature !== null && sig === lastSignature) {
+    if (steps.length < maxSteps && lastSignature !== null && sig === lastSignature) {
       unchangedStreak++;
       // A slow page — an SPA waiting on a fetch — looks exactly like a dead
       // one inside the normal settle window. Give it one long wait before
@@ -1369,10 +897,10 @@ async function runSubgoal(
         unchangedStreak >= 2 &&
         canRecover(`the page looked unchanged after ${verdict.operation} on ${rowLabel(verdict.row)}; waited longer`)
       ) {
-        await settle(callTool, tabId, ctx, { expect: "wait", timeoutMs: 1500 }, 1500);
+        await settle(callTool, tabId, { expect: "wait", timeoutMs: 1500 });
         const { obs: later, failure: laterFail } = await observeNow();
         if (laterFail) {
-          if (later) ctx.obs = later;
+          ctx.obs = null;
           return stop(laterFail.status, laterFail.reason, { fatal: true });
         }
         after = later;
@@ -1427,21 +955,14 @@ async function decideExplored(
   trace: Record<string, unknown>;
 } | null> {
   const { goal, successCriteria, values, fillDefaults } = sub;
-  const t = Date.now();
   const mapped = await observeOrFail(callTool, tabId, cfg, { map: true });
-  ctx.browserMs += Date.now() - t;
   if (mapped.failure || !mapped.obs.regions) return null;
   const obs = mapped.obs;
   let inputTokens = 0;
   const decide: Decide = async (state, qs) => {
-    const t0 = Date.now();
-    try {
-      const res = await client.decide(state, qs);
-      inputTokens += tokensOf(res.usage);
-      return res;
-    } finally {
-      ctx.decisionMs += Date.now() - t0;
-    }
+    const res = await client.decide(state, qs);
+    inputTokens += tokensOf(res.usage);
+    return res;
   };
   const graph = buildGraph(obs.regions ?? [], obs.allRows, { title: obs.title, truncated: Boolean(obs.mapTruncated) });
   const found = await exploreForAction(decide, graph, {
@@ -1576,22 +1097,15 @@ async function answerOnPage(
   obs: Observation;
   coverage: Coverage | null;
 }> {
-  const t = Date.now();
   const { obs, failure } = await observeOrFail(callTool, tabId, cfg, {
     excerptChars: ANSWER_TEXT_CHARS,
     fullText: true,
     map: ctx.explore !== "never",
   });
-  ctx.browserMs += Date.now() - t;
   if (!obs || failure) throw new Error(failure?.reason ?? "the page could not be read");
 
   const decide: Decide = async (state, qs) => {
-    const t0 = Date.now();
-    try {
-      return await client.decide(state, qs);
-    } finally {
-      ctx.decisionMs += Date.now() - t0;
-    }
+    return await client.decide(state, qs);
   };
   const intent = [finalCheck ? `Check whether: ${finalCheck}` : "", ...(questions ?? []).map((q) => q.question)]
     .filter(Boolean)
@@ -1706,6 +1220,8 @@ export async function navigate(
     if (qErr) return { status: "error", reason: qErr };
   }
 
+  if (args.assertions && (!args.goal || args.subgoals?.length))
+    return { status: "error", reason: "Put assertions on each subgoal or use a single goal." };
   const subgoals = questionsOnly ? [] : normalizeSubgoals(args);
   for (const [idx, sub] of subgoals.entries()) {
     const qErr = sub.questions ? questionsProblem(sub.questions) : null;
@@ -1715,6 +1231,10 @@ export async function navigate(
   // max_ms and the spend cap bound the call as a whole.
   const maxSteps = Math.min(args.max_steps ?? cfg.maxSteps, cfg.maxSteps);
   const maxMs = args.max_ms ?? cfg.maxMs;
+  const metrics = (callTool as CallTool & { metrics?: Record<string, number> }).metrics;
+  const budget = boundedRun(callTool, client, maxMs);
+  callTool = budget.call;
+  client = budget.client;
   const minConfidence = args.min_confidence ?? cfg.minConfidence;
   const runCfg = { ...cfg, minConfidence };
 
@@ -1733,12 +1253,9 @@ export async function navigate(
   const startedAt = Date.now();
   const ctx: RunContext = {
     obs: null,
-    deadline: startedAt + maxMs,
+    deadline: budget.deadline,
     decisionNo: 0,
     actionNo: 0,
-    browserMs: 0,
-    decisionMs: 0,
-    settleMs: 0,
     explore: args.explore ?? "auto",
   };
   const legs: LegSummary[] = [];
@@ -1755,6 +1272,10 @@ export async function navigate(
   let coverage: Coverage | null = null;
 
   const finish = (): NavigateResult => {
+    if (budget.expired()) {
+      status = "limit_reached";
+      reason = "Time limit reached. Verify the page before resuming.";
+    }
     const obs = ctx.obs;
     // A truncated observation is a real possible cause of "nothing here can
     // help": read_page hit its own character cap, so rows were dropped before
@@ -1768,9 +1289,9 @@ export async function navigate(
     // waiting for the page, which neither of the other two counts.
     const usage: TraceUsage = {
       ...client.totals,
-      decision_ms: ctx.decisionMs,
-      browser_ms: ctx.browserMs,
-      settle_ms: ctx.settleMs,
+      ...budget.timing(),
+      ...metrics,
+      recovery_count: legs.reduce((n, leg) => n + (leg.recovered?.length ?? 0), 0),
       wall_ms: Date.now() - startedAt,
     };
     const out: NavigateResult = {
@@ -1810,6 +1331,14 @@ export async function navigate(
   // Only the caller navigates. `navigate` is not in the action space, so this is
   // the single point at which the loop can change the URL, and it happens
   // before any decision call.
+  if (
+    startUrl &&
+    (!URL.canParse(startUrl) || !/^https?:/.test(new URL(startUrl).protocol) || !domainAllowed(startUrl, cfg))
+  ) {
+    status = "blocked";
+    reason = "Starting URL outside the permitted domains.";
+    return finish();
+  }
   if (startUrl) {
     const res = await callTool("navigate", { url: startUrl, tabId });
     if (isToolError(res)) {
@@ -1817,11 +1346,8 @@ export async function navigate(
       reason = resultText(res);
       return finish();
     }
-    // Support for browser_settle is only learned from the first observation, so
-    // ask directly; an older extension refuses and there is nothing to wait on.
-    const t = Date.now();
+    // Let the initial document settle before its first observation.
     await callTool("browser_settle", { tabId, expect: "quiet" });
-    ctx.settleMs += Date.now() - t;
   }
 
   const continueOnFailure = Boolean(args.continue_on_failure ?? args.continueOnFailure);
@@ -1861,7 +1387,7 @@ export async function navigate(
     // that motivated this. Not asked of a skipped leg, whose page is whatever
     // an earlier leg left. The step observation is kept, not replaced, so the
     // next leg's carried decision still applies.
-    if (sub.questions && !skip) {
+    if (sub.questions && !skip && !leg.fatal && !budget.expired()) {
       try {
         const got = await answerOnPage(callTool, client, runCfg, ctx, trace, tabId, {
           questions: sub.questions,
@@ -1929,7 +1455,7 @@ export async function navigate(
   // the outcome, marked when the page is where a leg stopped: withholding them
   // cost a second call ("stay on this page; do nothing") just to ask them.
   const checkEnd = status === "done" ? finalCheck : null;
-  if (checkEnd || questions) {
+  if (!budget.expired() && (checkEnd || questions)) {
     try {
       const got = await answerOnPage(callTool, client, runCfg, ctx, trace, tabId, {
         questions,
@@ -1944,9 +1470,9 @@ export async function navigate(
           : "Answered about the page the run stopped on, not the page it was meant to reach.";
       }
       const p = got.verified;
-      if (checkEnd && p !== null && p <= 0.5) {
+      if (checkEnd && (p === null || !Number.isFinite(p) || p <= 0.5)) {
         status = "needs_help";
-        reason = `Every subgoal finished, but the final check did not hold (p=${p.toFixed(2)}): ${checkEnd}. Something set earlier was probably undone by a later step — inspect the page before treating this as done.`;
+        reason = `Every subgoal finished, but the final check did not hold (p=${p?.toFixed(2)}): ${checkEnd}. Something set earlier was probably undone by a later step — inspect the page before treating this as done.`;
       }
     } catch (err) {
       if (checkEnd) {
@@ -1961,32 +1487,8 @@ export async function navigate(
   return finish();
 }
 
-/**
- * Let the page react, through browser_settle when the extension has it, and
- * otherwise by sleeping `legacyMs` (0 means: nothing to do without it).
- * Counted as settle time either way.
- */
-async function settle(
-  callTool: CallTool,
-  tabId: number,
-  ctx: RunContext,
-  args: { expect: string; timeoutMs?: number; fromUrl?: string; ref?: string | undefined },
-  legacyMs: number,
-): Promise<void> {
-  if (hasBrowserTools(callTool)) {
-    const t = Date.now();
-    const res = await callTool("browser_settle", { tabId, ...args });
-    ctx.settleMs += Date.now() - t;
-    if (!isToolError(res)) return;
-  }
-  if (legacyMs > 0) await pause(ctx, legacyMs);
-}
-
-/** Wait on purpose, and account for it: these sleeps are invisible otherwise. */
-async function pause(ctx: RunContext, ms: number): Promise<void> {
-  const t = Date.now();
-  await new Promise((resolve) => setTimeout(resolve, ms));
-  ctx.settleMs += Date.now() - t;
+async function settle(callTool: CallTool, tabId: number, args: Record<string, unknown>) {
+  await callTool("browser_settle", { tabId, ...args });
 }
 
 function tokensOf(usage: { input_tokens?: unknown; prompt_tokens?: unknown } | null | undefined): number {

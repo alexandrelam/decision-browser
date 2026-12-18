@@ -2,15 +2,15 @@ import { pathToFileURL } from "node:url";
 import { configuredModel, resolveConfig } from "./core/config.ts";
 import { createClient, type Adapter } from "./core/client.ts";
 
-type Options = {model?:string; endpoint?:string; adapter?:string};
+type Options = { model?: string; endpoint?: string; adapter?: string };
 
-export async function provider(options:Options, env = process.env) {
+export async function provider(options: Options, env = process.env) {
   const endpoint = options.endpoint ?? env.DECISION_BASE_URL;
   const model = options.model ?? configuredModel(env);
   if (options.adapter && endpoint) throw Error("Choose either --adapter or a Decisions endpoint");
   if ((options.adapter || endpoint) && !model) throw Error("Specify --model for a custom provider");
-  const cfg = resolveConfig({...env, DECISION_MODEL:model});
-  let adapter:Adapter | undefined;
+  const cfg = resolveConfig({ ...env, DECISION_MODEL: model });
+  let adapter: Adapter | undefined;
   if (options.adapter) {
     // Only the operator can load code. Plans and model responses cannot select a module.
     cfg.provider = "local adapter";
@@ -20,12 +20,20 @@ export async function provider(options:Options, env = process.env) {
     if (typeof adapter !== "function") throw Error("Adapter must export a decide function");
   } else if (endpoint) {
     const url = new URL(endpoint);
-    if (url.username || url.password || url.search || url.hash ||
-        !(url.protocol === "https:" || (url.protocol === "http:" && ["localhost","127.0.0.1","[::1]"].includes(url.hostname))))
+    if (
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash ||
+      !(
+        url.protocol === "https:" ||
+        (url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))
+      )
+    )
       throw Error("Use an HTTPS base URL or localhost without credentials, query or fragment");
     cfg.provider = url.origin;
     cfg.baseUrl = url.href;
     cfg.apiKey = env.DECISION_API_KEY || "";
   } else if (!cfg.apiKey) throw Error("Set OPENROUTER_API_KEY for the default provider");
-  return {cfg,client:createClient(cfg,adapter ? {adapter} : {})};
+  return { cfg, client: createClient(cfg, adapter ? { adapter } : {}) };
 }

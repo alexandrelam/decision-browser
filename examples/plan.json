@@ -1,7 +1,7 @@
 {
   "subgoals": [
-    {"goal":"Open the library", "success_criteria":"The library shows a book titled North Wind"},
-    {"goal":"Open North Wind", "success_criteria":"The book details show author Ada Rivers"}
+    { "goal": "Open the library", "success_criteria": "The library shows a book titled North Wind" },
+    { "goal": "Open North Wind", "success_criteria": "The book details show author Ada Rivers" }
   ],
   "max_steps": 4,
   "max_ms": 45000

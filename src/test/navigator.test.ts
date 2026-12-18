@@ -291,21 +291,6 @@ await check("buildRequest omits the target question when there is nothing to tar
 
 // --- the loop, end to end ----------------------------------------------------
 
-function renderPage(rows: Row[]): string {
-  return rows
-    .map(
-      (r) =>
-        `${r.role}${r.name ? ` "${r.name}"` : ""} [${r.ref}]${r.href ? ` href="${r.href}"` : ""}${r.type ? ` type="${r.type}"` : ""}`,
-    )
-    .join("\n");
-}
-
-/**
- * A fake browser: enough of the observation tools to drive the loop.
- *
- * Serves browser_snapshot like a current extension; `legacy: true` makes it answer
- * like one that predates it, so the three-call fallback is driven instead.
- */
 /** What the fake page holds; tests reach in and change it between steps. */
 interface PageState {
   url: string;
@@ -332,13 +317,11 @@ function fakeBrowser({
   title = "A",
   rows = [],
   onClick,
-  legacy = false,
 }: {
   url?: string;
   title?: string;
   rows?: Row[];
   onClick?: (state: PageState, args: ToolArgs) => void;
-  legacy?: boolean;
 } = {}): FakeBrowser {
   const state: PageState = { url, title, rows };
   const calls: FakeBrowser["calls"] = [];
@@ -347,7 +330,6 @@ function fakeBrowser({
     calls.push({ name, args });
     switch (name) {
       case "browser_snapshot":
-        if (legacy) return text("Error: Unknown tool: browser_snapshot");
         return text(
           JSON.stringify({
             url: state.url,
@@ -358,25 +340,11 @@ function fakeBrowser({
             rows: state.rows.map((r) => ({ inView: true, ...r })),
           }),
         );
-      case "read_page":
-        return text(renderPage(state.rows));
-      case "get_page_text":
-        return text("page body text");
-      case "tabs_context_mcp":
-        return text(
-          JSON.stringify({ availableTabs: [{ tabId: 1, title: state.title, url: state.url }], tabGroupId: 1 }) +
-            "\n\nprose\n",
-        );
       case "browser_act":
-        if (legacy) return text("Error: Unknown tool: browser_act");
         if (state.staleRefs?.has(args["ref"]))
           return text(`Error: stale: ${String(args["ref"])} is no longer on the page`);
         if (state.coveredRefs?.has(args["ref"]))
           return text(`Error: covered: ${String(args["ref"])} is covered by <div.menu>, and Escape did not clear it`);
-        if (onClick) onClick(state, args);
-        return text("ok");
-      case "computer":
-      case "form_input":
         if (onClick) onClick(state, args);
         return text("ok");
       case "navigate":
@@ -590,21 +558,11 @@ await check("a link click waits for its navigation, not for the dropdown closing
   eq(out.steps!.length, 1, "no wasted decision on the outgoing page");
 });
 
-await check("a truncated observation is named when the run does not finish", async () => {
-  // read_page has its own character cap, and an Octopus article blows past it
-  // at 1,412 rows. Rows lost there never reach the prefilter, so "nothing here
-  // can help" is the wrong conclusion and has to say why it might be wrong.
-  const browser = fakeBrowser({ rows: [row({ ref: "ref_1", role: "button", name: "Go" })], legacy: true });
-  const inner = browser.callTool;
-  const callTool: FakeCallTool = async (name, args) => {
-    const r = await inner(name, args);
-    if (name === "read_page") r.content[0].text += "\n... (truncated)";
-    return r;
-  };
-  const client = fakeClient([{ operation: choice("BLOCKED", 0.9), sensitive: noul(0), satisfied: notYet }]);
-  const out = await navigate(callTool, client, CFG, { tabId: 1, goal: "g", success_criteria: "s" });
-  eq(out.status, "blocked", "status");
-  assert(out.reason?.includes("too large to read in full"), `reason should name truncation: ${out.reason}`);
+await check("an invalid snapshot fails closed", async () => {
+  const client = fakeClient([]);
+  const out = await navigate(async () => "{}", client, CFG, { tabId: 1, goal: "g" });
+  eq(out.status, "blocked", "invalid");
+  eq(client.seen.length, 0, "no decision");
 });
 
 await check("a truncated snapshot is named too", async () => {
@@ -630,26 +588,22 @@ await check("one snapshot call per observation, and none of the old three", asyn
   );
 });
 
-await check("an extension without browser_snapshot falls back once, then stops asking", async () => {
-  // An unreloaded extension answers Unknown tool. The loop must still work,
-  // and must not spend a failed round trip on every observation after that.
-  let clicks = 0;
-  const browser = fakeBrowser({
-    legacy: true,
-    rows: [row({ ref: "ref_1", role: "link", name: "Go", href: "https://app.test/next" })],
-    onClick: (s) => {
-      clicks++;
-      s.url = `https://app.test/${clicks}`;
+await check("missing snapshot support cannot invoke other browser interfaces", async () => {
+  const calls: string[] = [];
+  const out = await navigate(
+    async (name) => {
+      calls.push(name);
+      return "Error: Unknown tool";
     },
-  });
-  const client = fakeClient([
-    { operation: choice("CLICK", 0.95), click_target: choice("e1", 0.95), sensitive: noul(0), satisfied: notYet },
-    { operation: choice("DONE", 0.95), sensitive: noul(0), satisfied: noul(0.95) },
-  ]);
-  const out = await navigate(browser.callTool, client, CFG, { tabId: 1, goal: "g", success_criteria: "s" });
-  eq(out.status, "done", `reason: ${out.reason}`);
-  eq(browser.calls.filter((c) => c.name === "browser_snapshot").length, 1, "asked once");
-  assert(browser.calls.filter((c) => c.name === "read_page").length >= 2, "then used the old path");
+    fakeClient([]),
+    CFG,
+    { tabId: 1, goal: "g" },
+  );
+  eq(out.status, "blocked", "status");
+  assert(
+    calls.every((n) => n === "browser_snapshot" || n === "browser_settle"),
+    "no fallback",
+  );
 });
 
 await check("each action waits on its own event, once, without sleeping", async () => {
@@ -709,26 +663,22 @@ await check("typing into a combobox waits for its suggestions", async () => {
   eq(settle?.args.ref, "ref_7", "for that field");
 });
 
-await check("WAIT waits for the page to change, or the old second on an old extension", async () => {
-  for (const legacy of [false, true]) {
-    const browser = fakeBrowser({ rows: [row({ ref: "ref_1", role: "button", name: "Go" })], legacy });
-    const client = fakeClient([
+await check("WAIT waits for the page to change", async () => {
+  const browser = fakeBrowser({});
+  await navigate(
+    browser.callTool,
+    fakeClient([
       { operation: choice("WAIT", 0.95), sensitive: noul(0), satisfied: notYet },
-      { operation: choice("DONE", 0.95), sensitive: noul(0), satisfied: noul(0.95) },
-    ]);
-    await navigate(browser.callTool, client, CFG, { tabId: 1, goal: "g", success_criteria: "s" });
-    const waits = browser.calls.filter(
-      (c) =>
-        (c.name === "browser_settle" && c.args.expect === "change") || (c.name === "computer" && c.args.action === "wait"),
-    );
-    if (legacy) eq(waits[0]?.name, "computer", "old extension: computer wait");
-    else
-      eq(
-        `${waits[0]?.name}:${JSON.stringify(waits[0]?.args.timeoutMs)}`,
-        "browser_settle:5000",
-        "current extension: browser_settle until the page changes, up to 5 s",
-      );
-  }
+      { operation: choice("DONE", 1), satisfied: noul(1) },
+    ]),
+    CFG,
+    { tabId: 1, goal: "g" },
+  );
+  eq(
+    browser.calls.find((c) => c.name === "browser_settle" && c.args.expect === "change")?.args.timeoutMs,
+    5000,
+    "bounded wait",
+  );
 });
 
 await check("a target that went stale is re-found by role and name, then acted on", async () => {
@@ -748,7 +698,8 @@ await check("a target that went stale is re-found by role and name, then acted o
     if (name === "browser_act" && ++acts === 2)
       assert(args.ref === "ref_9", `retried on the new ref, got ${JSON.stringify(args.ref)}`);
     const r = await inner(name, args);
-    if (name === "browser_act" && acts === 1) browser.state.rows = [row({ ref: "ref_9", role: "button", name: "Apply" })];
+    if (name === "browser_act" && acts === 1)
+      browser.state.rows = [row({ ref: "ref_9", role: "button", name: "Apply" })];
     return r;
   };
   const client = fakeClient([
@@ -1337,7 +1288,7 @@ await check("start_url navigates before the first decision, and only the caller 
 
 await check("a browser error stops the run instead of deciding on a blank page", async () => {
   const callTool: FakeCallTool = async (name) =>
-    name === "read_page"
+    name === "browser_snapshot"
       ? { content: [{ type: "text", text: "Error: no browser bridge" }] }
       : { content: [{ type: "text", text: "{}" }] };
   const client = fakeClient([{ operation: choice("CLICK", 0.9), sensitive: noul(0), satisfied: notYet }]);
@@ -1598,7 +1549,11 @@ await check("urlContradicts checks key=value criteria against the real URL", asy
     urlContradicts("The URL contains action=info", "https://w.test/?action=history")?.includes("action=history"),
     "wrong value is a contradiction",
   );
-  eq(urlContradicts("The revision history view is open", "https://w.test/"), null, "prose criteria are left to the model");
+  eq(
+    urlContradicts("The revision history view is open", "https://w.test/"),
+    null,
+    "prose criteria are left to the model",
+  );
   eq(
     urlContradicts("a=b is selected in the form", "https://w.test/"),
     null,
@@ -2004,7 +1959,7 @@ await check("each leg's questions are answered on the page it ended on, with evi
   });
   const onDetails = () => browser.state.rows.find((r) => r.name === "Details")?.checked === true;
   const client = fakeClient([
-    (_state, questions) => {
+    (_state, questions): Answers => {
       // A closing request for a leg carries that leg's questions and no step.
       if (questions["orders_listed"]) return { orders_listed: noul(0.97), orders_listed__evidence: choice("p1", 0.9) };
       if (questions["totals_shown"]) return { totals_shown: noul(0.95), totals_shown__evidence: choice("p1", 0.9) };

@@ -1,0 +1,6 @@
+{
+  "goal": "Open this repository's list of releases, including past releases.",
+  "success_criteria": "The URL ends in /vercel-labs/agent-browser/releases and the page contains Compare",
+  "max_steps": 5,
+  "max_ms": 45000
+}

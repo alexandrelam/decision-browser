@@ -281,18 +281,17 @@ const BROWSER_OPERATIONS = new Set([
 
 /**
  * Turn a validated (operation, row, value) into the tool calls that perform it.
- * Returns a list because typing into a rich editor needs two.
+ * The browser adapter handles multi-command operations in one batch.
  */
 export function planToolCalls(
   operation: string,
   row: Row | null | undefined,
   value: string | undefined,
   tabId: number,
-  { browserTools = false, waitMs = 5000 }: { browserTools?: boolean; waitMs?: number } = {},
+  { waitMs = 5000 }: { waitMs?: number } = {},
 ): PlannedCall[] {
-  // One browser_act call per operation when the extension has it: one round trip
-  // instead of up to three, and the target is checked before it is touched.
-  if (browserTools && BROWSER_OPERATIONS.has(operation)) {
+  // The adapter verifies the observed target immediately before acting.
+  if (BROWSER_OPERATIONS.has(operation)) {
     const call: ToolArgs = { tabId, operation };
     if (row) {
       call.ref = row.ref;
@@ -302,61 +301,8 @@ export function planToolCalls(
     if (value !== undefined) call.value = value;
     return [["browser_act", call]];
   }
-  // Past this point every operation but the scrolls and WAIT acts on a target.
-  const ref = row?.ref;
-  switch (operation) {
-    case "CLICK":
-      return [["computer", { action: "left_click", ref, tabId }]];
-    case "SELECT":
-      return [["form_input", { ref, value, tabId }]];
-    case "PRESS_ENTER":
-      // The key action dispatches to whatever currently has focus and ignores
-      // ref entirely (extension/background.ts L1592), and form_input sets a
-      // value programmatically without focusing anything. So the click is not
-      // decoration — it is what makes the keystroke land in the right field.
-      return [
-        ["computer", { action: "left_click", ref, tabId }],
-        ["computer", { action: "key", text: "Return", tabId }],
-      ];
-    case "TYPE_AND_SUBMIT":
-      return [
-        ...planToolCalls("TYPE_TEXT", row, value, tabId, { browserTools }),
-        ...planToolCalls("PRESS_ENTER", row, value, tabId, { browserTools }),
-      ];
-    case "TYPE_TEXT": {
-      // form_input sets the value directly and fires the events a framework
-      // listens for — one round trip, no focus dance. It only works on real
-      // form controls, which `type` on the row is what tells us; anything else
-      // (contenteditable, a styled div) needs select-all-then-type.
-      if (row?.type) return [["form_input", { ref, value, tabId }]];
-      return [
-        ["computer", { action: "triple_click", ref, tabId }],
-        ["computer", { action: "type", text: value, tabId }],
-      ];
-    }
-    // The computer tool's scroll needs a point to scroll at, and without one
-    // it declined without an "Error:" prefix, so these used to be silent
-    // no-ops. Any point inside the viewport scrolls the page.
-    case "SCROLL_DOWN":
-      return [
-        ["computer", { action: "scroll", coordinate: [400, 300], scroll_direction: "down", scroll_amount: 5, tabId }],
-      ];
-    case "SCROLL_UP":
-      return [
-        ["computer", { action: "scroll", coordinate: [400, 300], scroll_direction: "up", scroll_amount: 5, tabId }],
-      ];
-    case "WAIT":
-      // Until the page changes and goes quiet, up to waitMs. WAIT is chosen
-      // when something is still coming in (a report being built, search
-      // results), and the quarter second it used to be was over before any of
-      // that arrived. A page that is already moving returns in ~150 ms. An
-      // extension without browser_settle gets a flat second.
-      return browserTools
-        ? [["browser_settle", { tabId, expect: "change", timeoutMs: waitMs }]]
-        : [["computer", { action: "wait", duration: 1, tabId }]];
-    default:
-      return [];
-  }
+  if (operation === "WAIT") return [["browser_settle", { tabId, expect: "change", timeoutMs: waitMs }]];
+  return [];
 }
 
 /**
