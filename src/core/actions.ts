@@ -182,7 +182,7 @@ export const TARGET_HEADS: Record<TargetHead, { accepts: Operation; instructions
   click_target: {
     accepts: "CLICK",
     instructions:
-      "If the next operation is CLICK, which element should be clicked? Pick the one whose label best matches the next step toward the goal.",
+      "If the next operation is CLICK, which element should be clicked? Match role and location as well as label. For a request to dismiss a dialog without saving, prefer its Cancel button over an unlabeled close icon when both clearly dismiss it.",
   },
   text_target: {
     accepts: "TYPE_TEXT",
@@ -288,7 +288,7 @@ export function planToolCalls(
   row: Row | null | undefined,
   value: string | undefined,
   tabId: number,
-  { waitMs = 5000 }: { waitMs?: number } = {},
+  { waitMs = 350 }: { waitMs?: number } = {},
 ): PlannedCall[] {
   // The adapter verifies the observed target immediately before acting.
   if (BROWSER_OPERATIONS.has(operation)) {

@@ -676,7 +676,7 @@ await check("WAIT waits for the page to change", async () => {
   );
   eq(
     browser.calls.find((c) => c.name === "browser_settle" && c.args.expect === "change")?.args.timeoutMs,
-    5000,
+    350,
     "bounded wait",
   );
 });
@@ -1419,13 +1419,14 @@ await check("recoveries are bounded per subgoal", async () => {
   eq(acts, 3, "the first failure plus two recoveries");
 });
 
-await check("a slow page gets one long wait before it counts as no progress", async () => {
+await check("a slow page gets one short recheck before it counts as no progress", async () => {
   // An SPA that updates after a fetch looks dead inside the normal window.
   let n = 0;
   const browser = fakeBrowser({ rows: [row({ ref: "ref_1", role: "button", name: "Load more" })] });
   const inner = browser.callTool;
   const callTool: FakeCallTool = async (name, args) => {
-    if (name === "browser_settle" && args.timeoutMs === 1500) browser.state.title = `Loaded ${++n}`;
+    if (name === "browser_settle" && args.timeoutMs === 350 && args.expect === "wait")
+      browser.state.title = `Loaded ${++n}`;
     return inner(name, args);
   };
   const client = fakeClient([
@@ -1881,10 +1882,12 @@ await check("an unsure WAIT or DONE waits and looks again instead of handing bac
 });
 
 await check("waiting on slow content is not taken for a loop or for no progress", async () => {
-  // Three WAITs on a page that does not move, then the results arrive.
+  // A busy page can take multiple short waits.
   const browser = fakeBrowser({ rows: [row({ ref: "ref_1", role: "button", name: "Search" })] });
   let waits = 0;
   const callTool: typeof browser.callTool = async (name, args) => {
+    if (name === "browser_snapshot")
+      return { content: [{ type: "text", text: JSON.stringify({ ...browser.state, busy: true }) }] };
     if (name === "browser_settle" && args.expect === "change" && ++waits === 3) {
       browser.state.rows = [...browser.state.rows, row({ ref: "ref_2", role: "link", name: "Blue running shoes" })];
     }
@@ -2059,6 +2062,52 @@ await check("a leg's malformed questions are refused before the browser is touch
   eq(browser.calls.length, 0, "browser untouched");
 });
 
+await check("static pages get only one short wait, even for confident WAIT or uncertain DONE", async () => {
+  for (const op of ["DONE", "WAIT"]) {
+    const browser = fakeBrowser({});
+    const client = fakeClient([
+      () => ({ operation: choice(op, op === "DONE" ? 0.2 : 0.95), satisfied: notYet, sensitive: noul(0) }),
+    ]);
+    const out = await navigate(browser.callTool, client, CFG, { goal: "Open the catalog", tabId: 1 });
+    eq(out.status, "needs_help", "handoff");
+    eq(out.steps?.length, 1, "only one wait");
+    eq(client.seen.length, 2, "only one fresh decision");
+  }
+});
+await check("a close split between same-name controls hands back both controls without clicking", async () => {
+  const browser = fakeBrowser({
+    rows: [
+      row({ ref: "ref_1", role: "radio", name: "Collections", section: "main Catalog" }),
+      row({ ref: "ref_2", role: "link", name: "Collections", section: "navigation Main" }),
+    ],
+  });
+  const client = fakeClient([
+    {
+      operation: choice("CLICK", 1),
+      click_target: choice("e1", 0.61, { e1: 0.61, e2: 0.39 }),
+      satisfied: notYet,
+      sensitive: noul(0),
+    },
+  ]);
+  const out = await navigate(browser.callTool, client, CFG, { tabId: 1, goal: "Open Collections", explore: "never" });
+  eq(out.status, "needs_help", "handoff");
+  eq(out.subgoals?.[0].alternatives?.[1].scope, "navigation Main", "runner-up location");
+  eq(
+    browser.calls.some((c) => c.name === "browser_act"),
+    false,
+    "no click",
+  );
+});
+await check("assertion mismatch includes expected and actual URL", async () => {
+  const browser = fakeBrowser({});
+  const client = fakeClient([{ operation: choice("DONE", 1), satisfied: noul(1) }]);
+  const out = await navigate(browser.callTool, client, CFG, {
+    tabId: 1,
+    goal: "Open books",
+    assertions: [{ type: "url_ends_with", value: "/books" }],
+  });
+  assert(out.reason?.includes("/books") && out.reason.includes(browser.state.url), "URL mismatch");
+});
 const failed = results.filter((r) => !r.ok);
 console.log(
   `\n${results.length - failed.length}/${results.length} passed` +

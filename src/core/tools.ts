@@ -34,6 +34,15 @@ const NAVIGATE_SHAPE = {
       z
         .object({
           assertions: z.array(assertionSchema).min(1).optional(),
+          capture: z
+            .string()
+            .regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/)
+            .optional(),
+          capture_full_page: z.boolean().optional(),
+          viewport: z
+            .object({ width: z.number().int().min(1).max(8192), height: z.number().int().min(1).max(8192) })
+            .strict()
+            .optional(),
           goal: z.string().min(1).describe("This leg's objective."),
           success_criteria: z.string().describe("Observable condition that means this leg is finished."),
           values: z.record(z.string()).optional().describe("Text for this leg's fields, as {label: value}."),

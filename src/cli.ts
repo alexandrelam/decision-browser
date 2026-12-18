@@ -19,6 +19,10 @@ async function main() {
       "auto-connect": { type: "boolean" },
       "pin-tab": { type: "boolean" },
       plan: { type: "string" },
+      "plan-json": { type: "string" },
+      brief: { type: "boolean" },
+      resume: { type: "string" },
+      "skip-current": { type: "boolean" },
       goal: { type: "string" },
       url: { type: "string" },
       success: { type: "string" },
@@ -31,8 +35,12 @@ async function main() {
     },
   });
   if (v.help)
-    return console.log(`npm start -- [--session NAME] [--url URL] (--plan FILE | --goal TEXT [--success TEXT])
-  --session NAME  use a separate session instead of the persistent sandbox with manual login
+    return console.log(`node --experimental-strip-types src/cli.ts [--session NAME] [--url URL] (--plan FILE | --goal TEXT [--success TEXT])
+  --session NAME  reuse a named agent-browser session or create one (default persistent profile when omitted)
+  --plan-json JSON  pass a plan inline instead of --plan FILE
+  --resume N  continue original plan at subgoal N (1-based), without opening start_url
+  --skip-current  with --resume, skip the manually completed subgoal
+  --brief  print compact JSON with one timed line per step
   --cdp PORT_OR_URL | --auto-connect   attach to a running browser (pins tab)
   --pin-tab  fail if the bound tab disappears
   --model ID  select a decision model (default OpenRouter Jev)
@@ -55,11 +63,24 @@ async function main() {
     await transport(name, options)([["close"]]);
     return console.log('{"status":"closed"}');
   }
-  if (v.plan && (v.goal || v.success)) throw Error("Choose --plan or --goal");
-  const input = v.plan
-    ? JSON.parse(readFileSync(v.plan, "utf8").replace(/^\uFEFF/, ""))
+  const inline = v["plan-json"];
+  const planned = v.plan !== undefined || inline !== undefined;
+  if ((inline !== undefined && v.plan !== undefined) || (planned && (v.goal || v.success)))
+    throw Error("Choose one of --plan, --plan-json or --goal");
+  const input = planned
+    ? JSON.parse((inline ?? readFileSync(v.plan!, "utf8")).replace(/^\uFEFF/, ""))
     : { goal: v.goal, success_criteria: v.success || v.goal };
   const args = planSchema.parse({ ...input, tabId: 1, start_url: v.url ?? input.start_url });
+  if (v["skip-current"] && !v.resume) throw Error("--skip-current requires --resume N");
+  let subgoalOffset = 0;
+  if (v.resume !== undefined) {
+    const index = Number(v.resume) - 1 + Number(!!v["skip-current"]);
+    if (!/^[1-9]\d*$/.test(v.resume) || v.url !== undefined || v.cdp || v["auto-connect"] || !args.subgoals?.[index])
+      throw Error("--resume needs an existing session, a valid subgoal number and no new URL or attachment");
+    subgoalOffset = index;
+    delete args.start_url;
+    args.subgoals = args.subgoals.slice(index);
+  }
   if (args.start_url && !/^https?:\/\//i.test(args.start_url)) throw Error("Use an HTTP(S) URL");
   if (args.goal && args.subgoals) throw Error("Choose goal or subgoals");
   if (!args.goal && !args.subgoals?.length && !args.questions?.length && !args.final_check)
@@ -69,9 +90,10 @@ async function main() {
   const { cfg, client } = await provider(v);
   cfg.tracesDir = v.trace ? resolve(".traces") : "";
   let capture;
-  if (v.screenshots) {
+  if (v.screenshots || args.subgoals?.some((s) => s.capture)) {
     mkdirSync(".traces", { recursive: true });
     capture = {
+      automatic: !!v.screenshots,
       dir: mkdtempSync(resolve(".traces", "screenshots-")),
       allowed: (url: string) => domainAllowed(url, cfg),
     };
@@ -96,7 +118,30 @@ async function main() {
         goal: args.goal!,
         success_criteria: args.success_criteria || args.goal!,
       })
-    : await navigate(call, client, cfg, args);
+    : await navigate(call, client, cfg, { ...args, subgoalOffset });
+  const output =
+    v.brief && "steps" in result
+      ? {
+          status: result.status,
+          reason: result.reason,
+          final_url: result.final_url,
+          steps: result.steps?.map((s) =>
+            [s.operation, s.target_label, "p=" + s.confidence, s.ms + "ms"].filter(Boolean).join(" "),
+          ),
+          subgoals: result.subgoals?.map(({ i, status, alternatives, screenshot, answers, reason, answers_note }) => ({
+            i,
+            status,
+            alternatives,
+            screenshot,
+            answers,
+            reason: reason ?? undefined,
+            answers_note,
+          })),
+          answers: result.answers,
+          answers_note: result.answers_note,
+          run_id: result.run_id,
+        }
+      : result;
   const login = call.login();
   if (login) {
     const handoff = await showLogin(
@@ -107,7 +152,7 @@ async function main() {
     console.log(
       JSON.stringify(
         {
-          ...result,
+          ...output,
           ...handoff,
           final_url: "",
           final_title: "",
@@ -123,7 +168,7 @@ async function main() {
   }
   if (v.decide) return console.log(JSON.stringify(result, null, 2));
 
-  console.log(JSON.stringify(capture ? { ...result, screenshots: call.screenshots } : result, null, 2));
+  console.log(JSON.stringify(v.screenshots ? { ...output, screenshots: call.screenshots } : output, null, 2));
   if (result.status !== "done") process.exitCode = result.status === "error" ? 1 : 2;
 }
 main().catch((e) => {

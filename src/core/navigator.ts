@@ -52,6 +52,9 @@ import type {
 
 /** One leg of a run, normalized from either input shape. */
 export interface Subgoal {
+  capture?: string;
+  capture_full_page?: boolean;
+  viewport?: { width: number; height: number };
   assertions?: Assertion[];
   goal: string | undefined;
   successCriteria: string | undefined;
@@ -70,6 +73,7 @@ export type SubgoalInput = Partial<SubgoalArgs> & { successCriteria?: string | u
  * spellings and the per-call step cap that internal callers pass.
  */
 export interface NavigateInput {
+  subgoalOffset?: number;
   assertions?: Assertion[];
   tabId: number;
   goal?: string | undefined;
@@ -175,6 +179,7 @@ interface Blockers {
 }
 
 interface LegResult {
+  alternatives?: ReturnType<typeof topTargets>;
   status: string;
   reason: string | null;
   steps: ActionStep[];
@@ -186,6 +191,8 @@ interface LegResult {
 }
 
 interface LegSummary {
+  screenshot?: string;
+  alternatives?: ReturnType<typeof topTargets>;
   i: number;
   goal: string | undefined;
   status: string;
@@ -255,7 +262,7 @@ type ObserveOutcome = { obs: Observation; failure: null } | { obs: Observation |
 const MAX_RECOVERIES = 2;
 
 // The longest one WAIT holds for the page to change before the model looks again.
-const WAIT_MS = 5000;
+const WAIT_MS = 350;
 
 async function observeOrFail(
   callTool: CallTool,
@@ -289,14 +296,14 @@ function topTargets(
   probabilities: Record<string, number> | undefined,
   idMap: Map<string, Row>,
   n: number,
-): Array<{ ref: string; label: string; p: number }> {
+): Array<{ ref: string; label: string; scope?: string; p: number }> {
   return Object.entries(probabilities ?? {})
     .filter(([, p]) => p > 0)
     .sort((a, b) => b[1] - a[1])
     .slice(0, n)
     .map(([id, p]) => {
       const row = idMap.get(id);
-      return { ref: row?.ref ?? id, label: rowLabel(row), p: Number(p.toFixed(3)) };
+      return { ref: row?.ref ?? id, scope: row?.section, label: rowLabel(row), p: Number(p.toFixed(3)) };
     });
 }
 
@@ -383,6 +390,9 @@ export async function decideOnce(
 export function normalizeSubgoals(args: Omit<NavigateInput, "tabId">): Subgoal[] {
   if (Array.isArray(args.subgoals) && args.subgoals.length) {
     return args.subgoals.map((sg): Subgoal => ({
+      capture: sg.capture,
+      capture_full_page: sg.capture_full_page,
+      viewport: sg.viewport,
       ...(sg.assertions ? { assertions: sg.assertions } : {}),
       goal: sg.goal,
       successCriteria: sg.success_criteria ?? sg.successCriteria,
@@ -413,6 +423,7 @@ function isField(row: Row): boolean {
 }
 
 function looksEmpty(row: Row): boolean {
+  if (row.valueKnown === false) return false;
   const selected = row.options?.find((o) => o.selected);
   if (selected) return PLACEHOLDER.test((selected.label ?? "").trim()) || (selected.value ?? "") === "";
   return PLACEHOLDER.test((row.value ?? "").trim());
@@ -451,7 +462,16 @@ export function diagnoseStop(
 
   const sections = new Set(disabled.map((r) => r.section).filter(Boolean));
   const empty = rows
-    .filter((r) => !r.disabled && isField(r) && looksEmpty(r))
+    .filter(
+      (r) =>
+        !r.disabled &&
+        isField(r) &&
+        looksEmpty(r) &&
+        (r.required ||
+          sections.has(r.section) ||
+          lexicalScore(r, terms) > 0 ||
+          ((r.options?.length || r.role === "combobox") && !sections.size)),
+    )
     .map((r, i) => ({ r, rank: (r.required ? 0 : 2) + (sections.size && !sections.has(r.section) ? 1 : 0), i }))
     .sort((a, b) => a.rank - b.rank || a.i - b.i)
     .slice(0, 8)
@@ -462,7 +482,7 @@ export function diagnoseStop(
     `${disabled.map((r) => `"${r.name}"`).join(", ")} ${disabled.length > 1 ? "are" : "is"} disabled on this page.` +
     (empty.length
       ? ` Fields that look empty: ${names(empty)}. Add legs that fill them (or set fill_defaults for choice fields) before the leg that stopped, then call again.`
-      : " Nothing on the page looks empty, so something else has to happen first.");
+      : " Check the prerequisites for this control.");
   return { disabled: disabled.map(brief), empty: empty.map(brief), summary };
 }
 
@@ -497,6 +517,7 @@ async function runSubgoal(
   const history: Array<Record<string, unknown>> = [];
   let lastSignature: string | null = null;
   let unchangedStreak = 0;
+  let idleWaits = 0;
   const actionCounts = new Map<string, number>();
 
   // Failures the loop gets past on its own, instead of handing each one to
@@ -697,10 +718,21 @@ async function runSubgoal(
         "Model reported completion but required assertions failed: " +
           sub.assertions
             .filter((a) => !matches(a, obs))
-            .map((a) => a.type)
+            .map((a) =>
+              a.type === "url_equals" || a.type === "url_ends_with"
+                ? a.type + " expected " + JSON.stringify(a.value) + ", got " + JSON.stringify(obs.url)
+                : a.type,
+            )
             .join(", "),
       );
-    if (!verdict.ok) return stop(verdict.status, verdict.reason);
+    if (!verdict.ok)
+      return stop(
+        verdict.status,
+        verdict.reason,
+        verdict.operation === "CLICK"
+          ? { alternatives: topTargets(answers.click_target?.probabilities, request.idMap, 3) }
+          : {},
+      );
     if (
       verdict.operation === "CLICK" &&
       verdict.row?.href &&
@@ -735,8 +767,12 @@ async function runSubgoal(
     const actionKey = `${observationSignature(obs)}|${verdict.operation}:${verdict.row?.ref ?? "-"}:${verdict.value ?? ""}`;
     const count = (actionCounts.get(actionKey) ?? 0) + 1;
     actionCounts.set(actionKey, count);
-    // Waiting on a page that has not changed yet is not a loop; the step cap
-    // and max_ms bound it.
+    if (verdict.operation === "WAIT" && idleWaits >= (obs.busy ? 3 : 1))
+      return stop(
+        "needs_help",
+        "Page unchanged after a short wait. Check the current screen or refine the goal before retrying.",
+      );
+    if (verdict.operation !== "WAIT") idleWaits = 0;
     if (count > 2 && verdict.operation !== "WAIT") {
       return stop(
         "needs_help",
@@ -753,9 +789,8 @@ async function runSubgoal(
     // Act. A ref can go stale between the observation and here — the decision call
     // sits in between — so a ref failure re-observes and retries the same
     // operation once against the row that now carries that label.
-    // A WAIT never outlasts the call's own budget: leave a second for the
-    // decision that follows it.
-    const waitMs = Math.max(250, Math.min(WAIT_MS, ctx.deadline - Date.now() - 1000));
+    // Cap every WAIT by both the short probe and the remaining run budget.
+    const waitMs = Math.max(1, Math.min(WAIT_MS, ctx.deadline - Date.now()));
     if (Date.now() >= ctx.deadline) return stop("limit_reached", "Time limit reached.", { fatal: true });
     let acted = await runCalls(
       callTool,
@@ -810,9 +845,6 @@ async function runSubgoal(
       ms: Date.now() - stepStart,
     });
 
-    // A WAIT already waited for the page to move. Whether it did is not
-    // progress or its absence: the next decision looks again, and the
-    // unchanged-page check below would end a leg that is only waiting.
     if (verdict.operation === "WAIT") {
       const waited = await observeNow();
       if (waited.failure) {
@@ -820,7 +852,9 @@ async function runSubgoal(
         return stop(waited.failure.status, waited.failure.reason, { fatal: true });
       }
       const sig = observationSignature(waited.obs);
-      if (sig !== observationSignature(obs)) unchangedStreak = 0;
+      idleWaits = sig === observationSignature(obs) ? idleWaits + 1 : 0;
+      if (!idleWaits) unchangedStreak = 0;
+      steps.at(-1)!.ms = Date.now() - stepStart;
       lastSignature = sig;
       ctx.obs = waited.obs;
       history.push({ operation: "WAIT", target: "", page_changed: sig !== observationSignature(obs) });
@@ -875,12 +909,12 @@ async function runSubgoal(
       expect: expectsNavigation ? "navigation" : onCombobox ? "combobox" : "dom",
       fromUrl: beforeUrl,
       ref: verdict.row?.ref,
-      timeoutMs: 2000,
+      timeoutMs: expectsNavigation ? 850 : 350,
     });
     let outcome = await observeNow();
     const rechecks = expectsNavigation ? 1 : 2;
     for (let check = 0; check < rechecks && !outcome.failure && !settled(outcome.obs); check++) {
-      await settle(callTool, tabId, { expect: "wait", timeoutMs: 250 });
+      await settle(callTool, tabId, { expect: "wait", timeoutMs: 120 });
       outcome = await observeNow();
     }
     if (outcome.failure) {
@@ -892,13 +926,13 @@ async function runSubgoal(
     if (steps.length < maxSteps && lastSignature !== null && sig === lastSignature) {
       unchangedStreak++;
       // A slow page — an SPA waiting on a fetch — looks exactly like a dead
-      // one inside the normal settle window. Give it one long wait before
+      // one inside the normal settle window. Give it one final short wait before
       // calling it no progress.
       if (
         unchangedStreak >= 2 &&
         canRecover(`the page looked unchanged after ${verdict.operation} on ${rowLabel(verdict.row)}; waited longer`)
       ) {
-        await settle(callTool, tabId, { expect: "wait", timeoutMs: 1500 });
+        await settle(callTool, tabId, { expect: "wait", timeoutMs: 350 });
         const { obs: later, failure: laterFail } = await observeNow();
         if (laterFail) {
           ctx.obs = null;
@@ -920,10 +954,11 @@ async function runSubgoal(
     }
     lastSignature = sig;
     ctx.obs = after;
+    steps.at(-1)!.ms = Date.now() - stepStart;
     history.push({
       operation: verdict.operation,
       target: rowLabel(verdict.row),
-      ...(verdict.value !== undefined ? { value: verdict.value } : {}),
+      ...(verdict.value !== undefined ? { value_key: answers.value_key?.choice } : {}),
       page_changed: sig !== before,
     });
   }
@@ -1243,10 +1278,12 @@ export async function navigate(
 
   if (args.assertions && (!args.goal || args.subgoals?.length))
     return { status: "error", reason: "Put assertions on each subgoal or use a single goal." };
+  const offset = args.subgoalOffset ?? 0;
   const subgoals = questionsOnly ? [] : normalizeSubgoals(args);
   for (const [idx, sub] of subgoals.entries()) {
+    if (sub.capture_full_page && !sub.capture) return { status: "error", reason: "capture_full_page requires capture" };
     const qErr = sub.questions ? questionsProblem(sub.questions) : null;
-    if (qErr) return { status: "error", reason: `Subgoal ${idx + 1}: ${qErr}` };
+    if (qErr) return { status: "error", reason: `Subgoal ${offset + idx + 1}: ${qErr}` };
   }
   // max_steps bounds each subgoal so one runaway leg cannot eat the whole call;
   // max_ms and the spend cap bound the call as a whole.
@@ -1377,12 +1414,31 @@ export async function navigate(
   const skipped: Array<{ i: number; goal: string | undefined; status: string; reason: string | null }> = [];
   let stopped = false;
   for (const [idx, sub] of subgoals.entries()) {
+    if (sub.viewport) {
+      carry = null;
+      ctx.obs = null;
+      const resize = await callTool("browser_viewport", { ...sub.viewport });
+      if (isToolError(resize)) {
+        status = "needs_help";
+        reason = resultText(resize);
+        legs.push({ i: offset + idx + 1, goal: sub.goal, status, steps: [], reason });
+        return finish();
+      }
+      await callTool("browser_settle", { expect: "dom", timeoutMs: 250 });
+    }
     const leg = await runSubgoal(
       callTool,
       client,
       runCfg,
       sub,
-      { tabId, allowSensitive, maxSteps, trace, next: subgoals[idx + 1] ?? null, carry },
+      {
+        tabId,
+        allowSensitive,
+        maxSteps,
+        trace,
+        next: subgoals[idx + 1]?.viewport ? null : (subgoals[idx + 1] ?? null),
+        carry,
+      },
       ctx,
     );
     carry = leg.carry ?? null;
@@ -1391,15 +1447,29 @@ export async function navigate(
     // budget, or losing the page, stops every leg alike, so those never skip.
     const skip = leg.status !== "done" && !leg.fatal && (sub.optional ?? continueOnFailure);
     const summary: LegSummary = {
-      i: idx + 1,
+      i: offset + idx + 1,
       goal: sub.goal,
       status: leg.status,
       steps: leg.steps,
       reason: leg.reason,
+      ...(leg.alternatives ? { alternatives: leg.alternatives } : {}),
       ...(leg.blockers ? { blockers: leg.blockers } : {}),
       ...(leg.recovered?.length ? { recovered: leg.recovered } : {}),
       ...(skip ? { skipped: true } : {}),
     };
+    if (leg.status === "done" && sub.capture) {
+      const shot = await callTool("browser_capture", {
+        name: sub.capture,
+        index: offset + idx + 1,
+        url: ctx.obs?.url,
+        full: sub.capture_full_page,
+      });
+      if (isToolError(shot)) {
+        summary.status = leg.status = "needs_help";
+        summary.reason = leg.reason = resultText(shot);
+        leg.fatal = true;
+      } else summary.screenshot = resultText(shot);
+    }
     legs.push(summary);
     allSteps.push(...leg.steps);
     // The leg's own checks, on the page it ended on. A test plan is a run of
@@ -1413,7 +1483,7 @@ export async function navigate(
         const got = await answerOnPage(callTool, client, runCfg, ctx, trace, tabId, {
           questions: sub.questions,
           finalCheck: null,
-          leg: idx + 1,
+          leg: offset + idx + 1,
         });
         if (got.answers) summary.answers = got.answers;
         if (got.answers && got.coverage) summary.coverage = got.coverage;
@@ -1425,14 +1495,14 @@ export async function navigate(
     status = leg.status;
     reason = leg.reason;
     if (skip) {
-      skipped.push({ i: idx + 1, goal: sub.goal, status: leg.status, reason: leg.reason });
+      skipped.push({ i: offset + idx + 1, goal: sub.goal, status: leg.status, reason: leg.reason });
       continue;
     }
     // Stop at the first leg that does not finish, and say which one it was so
     // The caller knows where to pick the task back up.
     if (leg.status !== "done") {
-      if (subgoals.length > 1) {
-        reason = `Subgoal ${idx + 1} of ${subgoals.length} ("${sub.goal}") stopped: ${leg.reason}`;
+      if (offset + subgoals.length > 1) {
+        reason = `Subgoal ${offset + idx + 1} of ${offset + subgoals.length} ("${sub.goal}") stopped: ${leg.reason}`;
       }
       stoppedLeg = sub;
       blockers = leg.blockers ?? null;

@@ -10,9 +10,28 @@ Use the project's installed agent-browser version. The runner takes a session na
 node --experimental-strip-types src/cli.ts --url https://example.com --goal "Check the page heading" --success "Example Domain is visible"
 ```
 
+## Plan and output options
+
+Use `--plan-json '{"goal":"Open the catalog"}'` in a POSIX shell for a short public task on the current page. Shell history and process listings can expose arguments. Prefer a plan file for reusable workflows or when quoting is awkward.
+
+Add `--brief` to see one line per action inside JSON, plus status, answers, alternatives and named capture paths. Omit it for detailed step objects, budget usage, page excerpts, blockers and remaining legs. Avoid rerunning actions just to get a more verbose report. The optional Node flag `--disable-warning=ExperimentalWarning` keeps provider notices and errors visible.
+
 ## Attach to Brave or Chrome
 
-For an explicit request like “run it in my browser,” use `--cdp` with the active browser’s debugging port or WebSocket endpoint. Use `--auto-connect` only when discovery unambiguously selects the requested browser. Both pin the session. Include a starting URL for a fresh tab. Keep the printed target ID for cleanup and use the same session without a starting URL to resume. Never use `--close` for a user's browser. Close only your own tab with `npx --no-install agent-browser --session docs-42 tab close TARGET_ID`.
+Only attach when the user asks. Use the actual debugging port or private browser WebSocket endpoint. Reserve `--auto-connect` for unambiguous discovery. Both modes pin a tab. A starting URL creates a dedicated tab. Without one, verify the existing target before delegating. This example assumes port 9222 and a plan with a starting URL.
+
+```sh
+node --experimental-strip-types src/cli.ts --session research --cdp 9222 --plan plan.json
+```
+
+Only if subgoal 2 stopped, check the pinned tab and confirm retrying is appropriate before the second command.
+
+```sh
+npx --no-install agent-browser --session research get url
+node --experimental-strip-types src/cli.ts --session research --pin-tab --plan plan.json --resume 2
+```
+
+Reuse the same name and `--pin-tab` without reconnecting when resuming. If the original attachment omitted the session name, its name is `decision-browser-attached`. Omitting both attachment and session flags would select the sandbox. Never use `--close` on a user's browser. Close only your dedicated tab with `npx --no-install agent-browser --session research tab close TARGET_ID`, substituting the original session and printed target ID.
 
 ## Inspect and preview
 
@@ -26,14 +45,15 @@ Preview accepts one goal on an open page. Read `status`, `operation`, `target_la
 
 For a permitted manual fix, use a ref from the latest snapshot. For example, if the desired link is currently e3, use `npx --no-install agent-browser --session decision-browser click "@e3"`. Refresh refs after changes. Use `get text "@e3"` for exact text on a current element.
 
-## Continue and close
+## Resume and close
+
+For the default sandbox, after verifying the current tab, retry subgoal 2 of the original plan. Omit any URL. The CLI ignores the plan’s starting URL on resume. For a named session, repeat its name on each command. Preserve earlier results separately.
 
 ```sh
-node --experimental-strip-types src/cli.ts --plan resume.json
-node --experimental-strip-types src/cli.ts --close
+node --experimental-strip-types src/cli.ts --plan plan.json --resume 2
 ```
 
-Closing keeps the sandbox profile. Close only after verification. Navigation returns 0 for done, 2 for a handoff or partial result, and 1 for an error. Read stderr for startup errors. Keep traces off unless needed since they can contain page text and values.
+Close only a session you created and no longer need. Running `node --experimental-strip-types src/cli.ts --close` keeps the default sandbox profile. Navigation returns 0 for done, 2 for a handoff or partial result, and 1 for an error. Read stderr for startup errors. Keep traces off unless needed since they can contain page text and values.
 
 ## Providers
 

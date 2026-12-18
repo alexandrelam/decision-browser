@@ -1,4 +1,4 @@
 interface:
   display_name: "Decision Browser"
-  short_description: "Delegate browser tasks and resume after a handoff"
-  default_prompt: "Use $decision-browser to run a browser workflow and verify the result."
+  short_description: "Run multi-step browser tasks and collect answers in one call"
+  default_prompt: "Use $decision-browser to check a repository’s README and license in one plan and report the findings with evidence."

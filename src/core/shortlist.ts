@@ -34,7 +34,11 @@ export function renderRow(row: Row, id: string): string {
   if (row.section) bits.push(`in ${row.section}`);
   const line = bits.join(" | ");
   const extra = [];
-  if (row.value) extra.push(`value="${row.value}"`);
+  if (row.multiline) extra.push("multiline");
+  if (row.placeholder) extra.push("placeholder=" + JSON.stringify(row.placeholder));
+  if (row.value)
+    extra.push(row.multiline ? "filled (" + row.value.length + " characters)" : "value=" + JSON.stringify(row.value));
+  else if (row.valueKnown && /^(textbox|searchbox|textarea|spinbutton)$/.test(row.role)) extra.push('empty value=""');
   if (row.type) extra.push(`type=${row.type}`);
   for (const key of ["checked", "expanded", "selected"]) {
     const flag = row[key as "checked" | "expanded" | "selected"];

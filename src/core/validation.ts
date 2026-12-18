@@ -145,6 +145,22 @@ export function validate(
     // The step is only as certain as its least certain half: a confident
     // operation aimed at a coin-flip target is not a confident action.
     confidence = Math.min(confidence, targetConfidence);
+    if (
+      operation === "CLICK" &&
+      row.name &&
+      Object.entries(targetAns.probabilities ?? {}).some(([id, p]) => {
+        const other = idMap.get(id);
+        return other && other !== row && other.name === row!.name && p >= 0.25 && targetConfidence - p < 0.3;
+      })
+    )
+      return {
+        ok: false,
+        status: "needs_help",
+        operation,
+        row,
+        confidence,
+        reason: "Ambiguous click on " + row.name + ". Specify the role and location of the intended control.",
+      };
   }
 
   if (!Number.isFinite(confidence) || confidence < cfg.minConfidence) {

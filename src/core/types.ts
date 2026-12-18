@@ -34,6 +34,9 @@ export type Flag = boolean | string | undefined;
 
 /** One interactive element of an observed page. */
 export interface Row {
+  placeholder?: string;
+  multiline?: boolean;
+  valueKnown?: boolean;
   ref: string;
   role: string;
   name: string;
@@ -80,6 +83,7 @@ export interface ScrollState {
 
 /** One look at a tab. */
 export interface Observation {
+  busy?: boolean;
   visibleText?: string;
   url: string;
   title: string;

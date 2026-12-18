@@ -1,11 +1,18 @@
 # Plan a browser task
 
-Use a single `goal` and `success_criteria` for one outcome. Use `subgoals` for an ordered sequence. Each leg needs both fields. The CLI accepts `--plan` or `--goal`. A plan uses `start_url` for the first page, and the CLI's `--url` overrides it.
+Use a single `goal` and `success_criteria` for one outcome. Use `subgoals` for an ordered sequence. Each leg needs both fields. Use `--goal` for one simple task, `--plan-json` for short public plans, or `--plan` for reusable workflows. A plan uses `start_url` for the first page, and the CLI's `--url` overrides it.
+
+## Forms and visual checks
+
+- Split “fill Book titles, then click Preview” into two legs. Match the textbox label exactly in `values`. Verify the text locally with `field_equals`, then check the next screen using its actual heading or a unique control. Use synthetic data for testing.
+- Prefer “Click the Collections link in the main navigation” over “Go to Collections”. When dismissing a dialog, name the intended button. Close and Cancel can have different effects.
+- A lower plan-wide `min_confidence` can allow a wrong click. Inspect alternatives and clarify the plan first.
+- Set `"viewport":{"width":360,"height":740}` before a leg and `"capture":"list-mobile"` to save a PNG after success. Add `"capture_full_page":true` for a full page. Read the path in that leg’s `screenshot`. The viewport persists until changed. Named captures need no `--screenshots` flag. That flag separately records the initial view and post-action views. Screenshots can include private data.
 
 ## Make completion testable
 
 - A useful goal says what to accomplish, such as “Filter results to available books.” A useful criterion distinguishes the new state from the old one, such as “The Available filter is checked and the results have loaded.” The presence of a filter button alone proves little.
-- Describe an unseen page by its intended outcome. Avoid guessed labels, coordinates and transient element refs. Supply exact, non-secret input strings in `values`, keyed by field purpose. A leg's values replace the shared map, so include all values that leg needs.
+- Describe an unseen page by its intended outcome. Avoid guessed labels, coordinates and transient element refs. Supply exact, non-secret input strings in `values`, keyed by the exact accessible name when known, otherwise by field purpose. A leg's values replace the shared map, so include all values that leg needs.
 - Use `optional: true` only for independent steps whose absence cannot invalidate later ones. Leave `fill_defaults` off unless any choice is acceptable. Keep `allow_sensitive` off for routine work. It applies to the whole call. Isolate an explicitly authorized consequential action and verify the target and current state first.
 - Set `max_steps` per leg and `max_ms` across the run. The defaults are 20 and 60000. The configured step limit also applies. Use `DECISION_BUDGET_USD` for reported spend per run. Repeated calls incur separate costs.
 

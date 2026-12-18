@@ -8,6 +8,8 @@ import { settleExpression } from "./browsers/settle.ts";
 import type { CallTool, RowOption } from "./core/types.ts";
 
 type Meta = {
+  busy?: boolean;
+  controls?: ReturnType<typeof pageDetails>["controls"];
   login?: Login;
   url: string;
   title: string;
@@ -70,19 +72,120 @@ export function transport(session: string, opts: Connection = {}): Batch {
     });
 }
 
-// Static browser-side code only. No page text or model output is interpolated.
+// Serialized as static code. Enrich only unique role/name matches, never by DOM order.
+function pageDetails(limit: number) {
+  const visible = (el: Element) =>
+    !el.closest("[inert],[aria-hidden=true]") &&
+    el.getClientRects().length &&
+    getComputedStyle(el).visibility !== "hidden";
+  const label = (el: Element) =>
+    (
+      el
+        .getAttribute("aria-labelledby")
+        ?.split(/\s+/)
+        .map((id) => document.getElementById(id)?.textContent)
+        .join(" ") ||
+      el.getAttribute("aria-label") ||
+      ""
+    ).trim();
+  const modal = Array.from(
+    document.querySelectorAll<HTMLElement>("dialog[open],[aria-modal=true],[role=dialog],[role=alertdialog]"),
+  )
+    .filter(visible)
+    .at(-1);
+  const root = modal ?? document.body;
+  const controls = Array.from(
+    document.querySelectorAll<HTMLElement>("input,textarea,button,a[href],[role=radio],[role=button],[role=link]"),
+  )
+    .filter(visible)
+    .map((el) => {
+      const input = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement;
+      const role =
+        el.getAttribute("role") ||
+        (el instanceof HTMLAnchorElement
+          ? "link"
+          : !input
+            ? "button"
+            : el instanceof HTMLTextAreaElement
+              ? "textbox"
+              : ((
+                  { radio: "radio", search: "searchbox", checkbox: "checkbox", number: "spinbutton" } as Record<
+                    string,
+                    string
+                  >
+                )[el.type] ?? "textbox"));
+      const name = (label(el) || (input ? el.labels?.[0]?.innerText || el.placeholder : el.innerText) || el.title || "")
+        .replace(/\s+/g, " ")
+        .trim();
+      const scopes: string[] = [];
+      for (let a = el.parentElement; a && scopes.length < 2; a = a.parentElement) {
+        const kind =
+          a.getAttribute("role") ||
+          ({ nav: "navigation", main: "main", aside: "complementary", dialog: "dialog" } as Record<string, string>)[
+            a.localName
+          ];
+        if (["navigation", "main", "complementary", "dialog", "alertdialog", "radiogroup", "form"].includes(kind))
+          scopes.push([kind, label(a)].filter(Boolean).join(" "));
+      }
+      const field =
+        input &&
+        /^(text|search|email|tel|url|number|textarea)$/.test(el.type) &&
+        !el.autocomplete.includes("one-time-code");
+      return {
+        name,
+        role,
+        scope: scopes.join(" / "),
+        ...(field
+          ? {
+              value: el.value,
+              placeholder: el.placeholder.slice(0, 160),
+              multiline: el instanceof HTMLTextAreaElement,
+              required: el.required,
+              readonly: el.readOnly,
+            }
+          : {}),
+      };
+    });
+  return {
+    url: location.href,
+    title: document.title,
+    text: limit ? root.innerText.slice(0, limit) : "",
+    controls,
+    busy:
+      document.readyState !== "complete" ||
+      Array.from(root.querySelectorAll("[aria-busy=true],progress:not([value])")).some(visible),
+    scroll: { y: scrollY, height: document.documentElement.scrollHeight, viewport: innerHeight },
+    selects: Array.from(document.querySelectorAll("select"), (s) => ({
+      name: s.getAttribute("aria-label") || s.labels?.[0]?.innerText || "",
+      options: Array.from(s.options, (o) => ({ label: o.label, value: o.value, selected: o.selected })),
+    })),
+  };
+}
 const metadata = (limit: number, guard: boolean) =>
   (guard
-    ? `(${loginGate.toString()})() ? {login:{url:location.href,headless:navigator.userAgent.includes("HeadlessChrome")}} : `
+    ? "(" +
+      loginGate.toString() +
+      ')() ? {login:{url:location.href,headless:navigator.userAgent.includes("HeadlessChrome")}} : '
     : "") +
-  "({url:location.href,title:document.title,text:document.body.innerText.slice(0," +
+  "(" +
+  pageDetails.toString() +
+  ")(" +
   limit +
-  ")," +
-  "scroll:{y:scrollY,height:document.documentElement.scrollHeight,viewport:innerHeight}," +
-  'selects:Array.from(document.querySelectorAll("select"),s=>({name:s.getAttribute("aria-label")||s.labels?.[0]?.innerText||"",' +
-  "options:Array.from(s.options,o=>({label:o.label,value:o.value,selected:o.selected}))}))})";
+  ")";
 
 export function rowsFrom(snapshot: Tree, meta: Meta) {
+  const indexed = new Map<string, NonNullable<Meta["controls"]>[number] | null>();
+  for (const c of meta.controls ?? []) {
+    const key = c.role + "|" + c.name;
+    indexed.set(key, indexed.has(key) ? null : c);
+  }
+  // A unique DOM match is insufficient if multiple accessibility refs share the label.
+  const seen = new Set<string>();
+  for (const item of Object.values(snapshot.refs ?? {})) {
+    const key = item.role + "|" + (item.name ?? "").replace(/\s+/g, " ").trim();
+    if (seen.has(key)) indexed.delete(key);
+    seen.add(key);
+  }
   let section = "";
   const rows = [];
   for (const line of snapshot.snapshot.split("\n")) {
@@ -95,9 +198,11 @@ export function rowsFrom(snapshot: Tree, meta: Meta) {
     const role = item.role;
     const name = (item.name ?? "").replace(/\s+/g, " ").trim();
     if (role === "heading") section = name;
+    const info = indexed.get(role + "|" + name);
     const selects = role === "combobox" || role === "listbox" ? meta.selects.filter((s) => s.name.trim() === name) : [];
     const options = selects.length === 1 ? selects[0].options : undefined;
     const value =
+      info?.value ??
       options?.find((o) => o.selected)?.value ??
       (/^(textbox|searchbox|spinbutton|combobox)$/.test(role)
         ? line.slice(match.index! + match[0].length).replace(/^:\s*/, "")
@@ -108,12 +213,16 @@ export function rowsFrom(snapshot: Tree, meta: Meta) {
       role,
       name,
       href,
-      section,
+      section: [info?.scope, section].filter(Boolean).join(" / "),
+      placeholder: info?.placeholder,
+      multiline: info?.multiline,
+      required: info?.required,
+      valueKnown: info?.value !== undefined || !!options || !!value,
       options,
       value,
       indent: line.length - line.trimStart().length,
       disabled: /\bdisabled\b/.test(flags),
-      readonly: /\breadonly\b/.test(flags),
+      readonly: info?.readonly || /\breadonly\b/.test(flags),
       checked: /\bchecked\b/.test(flags) ? !flags.includes("checked=false") : undefined,
       selected: /\bselected\b/.test(flags) ? !flags.includes("selected=false") : undefined,
       expanded: /\bexpanded\b/.test(flags) ? !flags.includes("expanded=false") : undefined,
@@ -124,7 +233,7 @@ export function rowsFrom(snapshot: Tree, meta: Meta) {
 
 export function browser(
   execute: Batch,
-  capture?: { dir: string; allowed: (url: string) => boolean },
+  capture?: { automatic?: boolean; dir: string; allowed: (url: string) => boolean },
   guardLogin = false,
 ) {
   let login: Login | undefined;
@@ -155,7 +264,7 @@ export function browser(
     }
     if (tree.origin && tree.origin !== meta.url) throw Error("Page changed during snapshot");
     const rows = rowsFrom(tree, meta);
-    return { url: meta.url, title: meta.title, text: meta.text, scroll: meta.scroll, rows };
+    return { url: meta.url, title: meta.title, text: meta.text, busy: meta.busy, scroll: meta.scroll, rows };
   }
   let last: Awaited<ReturnType<typeof snapshot>> | undefined;
   const call: CallTool = async (name, args) => {
@@ -163,12 +272,29 @@ export function browser(
       if (login) return "Error: Manual login required";
       if (name === "navigate") {
         await act([["open", String(args.url)]]);
+      } else if (name === "browser_viewport") {
+        await batch([["set", "viewport", String(args.width), String(args.height)]]);
+        last = undefined;
+      } else if (name === "browser_capture") {
+        if (
+          !capture ||
+          !last ||
+          args.url !== last.url ||
+          !capture.allowed(last.url) ||
+          !/^[a-zA-Z0-9_-]+$/.test(String(args.name))
+        )
+          throw Error("Capture unavailable");
+        const current = await snapshot(0);
+        if (current.url !== last.url) throw Error("Page changed before capture");
+        const path = join(capture.dir, "leg-" + Number(args.index) + "-" + args.name + ".png");
+        await batch([["screenshot", path, ...(args.full ? ["--full"] : [])]]);
+        return path;
       } else if (name === "browser_snapshot") {
         const start = Date.now();
         last = await snapshot(Number(args.text_chars) || 12000);
         metrics.snapshot_ms += Date.now() - start;
         // Capture once per action, never on pre-action checks or repeated question reads.
-        if (capture && pending && capture.allowed(last.url)) {
+        if (capture && capture.automatic !== false && pending && capture.allowed(last.url)) {
           const operation = pending;
           pending = "";
           const url = last.url;
@@ -212,6 +338,8 @@ export function browser(
           row.disabled ||
           current.url !== last?.url ||
           row.section !== old.section ||
+          row.readonly !== old.readonly ||
+          row.valueKnown !== old.valueKnown ||
           row.href !== old.href ||
           current.title !== last?.title ||
           row.checked !== old.checked ||

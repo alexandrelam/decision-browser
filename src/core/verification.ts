@@ -37,6 +37,7 @@ export function matches(check: Assertion, obs: Observation): boolean {
       if (check.type === "checked") return row.checked === check.value;
       return (
         ["textbox", "combobox", "searchbox", "spinbutton", "listbox", "textarea"].includes(row.role) &&
+        row.valueKnown !== false &&
         row.value === check.value
       );
     }

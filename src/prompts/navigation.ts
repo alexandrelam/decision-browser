@@ -59,6 +59,24 @@ export function buildRequest(
     page_excerpt: obs.excerpt,
     elements,
     values: valueKeys,
+    ...(valueKeys.length
+      ? {
+          value_hints: valueKeys.map((key) => {
+            const value = values![key];
+            return {
+              key,
+              characters: value.length,
+              multiline: /[\r\n]/.test(value),
+              matching_fields: [...idMap]
+                .filter(([, r]) => r.name === key && /^(textbox|searchbox|textarea)$/.test(r.role))
+                .map(([ref, r]) => ({
+                  ref,
+                  already_filled: r.valueKnown ? r.value === value : undefined,
+                })),
+            };
+          }),
+        }
+      : {}),
   };
   // What this leg already did. Without it every decision is made from scratch,
   // and on the audited admin page the model clicked "New product" three times in a

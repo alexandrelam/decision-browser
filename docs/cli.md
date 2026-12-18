@@ -97,7 +97,50 @@ Use a leg's own `values` to replace the shared values. A leg with `optional: tru
 
 Read JSON on stdout and diagnostics on stderr. Navigation exits 0 for done, 2 for handoff or partial completion and 1 for errors. Inspect `reason`, `steps`, `page_excerpt` and `usage`. After resolving the stopped leg manually, pass `remaining_subgoals` as the new plan's `subgoals` on the same session, retaining any shared values. These are the legs **after** the stopped one. If it still needs work, include it again. Omit the original start URL when resuming.
 
+## Fast feedback and recovery
+
+Use `--brief` for compact JSON with one timed line per executed step. Timings include the decision, action and subsequent settling and observation on successful steps. Full JSON includes usage totals. Use `--plan-json` instead of a file for short public plans. Inline arguments can appear in process listings and shell history.
+
+```sh
+node --disable-warning=ExperimentalWarning --experimental-strip-types src/cli.ts --plan-json '{"goal":"Open the Collections link in the main navigation"}' --brief
+node --experimental-strip-types src/cli.ts --session qa --plan catalog.json --resume 3 --brief
+```
+
+Use the original plan and the same session. `--resume 3` starts at the third subgoal without reopening the starting URL. Verify the current tab first. Add `--skip-current` to start at the fourth if you completed the third manually. For an attached session reuse its name and `--pin-tab` without reconnecting. This is a new run with fresh budgets. Keep prior answers separately. The CLI does not need to store a second plan containing your input values.
+
+A model WAIT or uncertain DONE gets a short probe capped at 350 ms of browser-side waiting. On a quiet loaded page it can finish earlier. Another WAIT on the same unchanged page returns `needs_help`. A loading document or busy indicator allows up to three consecutive unchanged probes. Browser startup, model calls, snapshots and navigations have separate timings. A slow application without a loading indicator may need a later retry.
+
+For duplicate names specify the role and location, such as the Collections link in the navigation. A close split between same-name click targets can stop the run even above `min_confidence`. Inspect `subgoals[i].alternatives` for target refs, scopes and probabilities when the provider supplies them. Confirm the page is unchanged before acting. Avoid lowering confidence to force an ambiguous action.
+
 ## Capture screenshots
+
+To capture only verified screens, set `capture` on individual subgoals. Each path is returned in `subgoals[i].screenshot` under a unique run directory. Use an alphanumeric first character followed by letters, digits, underscores or hyphens (80 characters total). An explicit capture failure stops the plan. A viewport takes effect before the leg and persists until changed. Run `npm run smoke:form` to exercise this workflow in Chrome with a local adapter.
+
+```json
+{
+  "subgoals": [
+    {
+      "goal": "Fill the Book titles textbox with the supplied Book titles text",
+      "success_criteria": "Book titles contains the supplied example",
+      "values": {"Book titles": "North Wind\nSouth Shore"},
+      "assertions": [{"type":"field_equals","role":"textbox","name":"Book titles","value":"North Wind\nSouth Shore"}],
+      "viewport": {"width":360,"height":740},
+      "capture": "reading-list"
+    },
+    {
+      "goal": "Click Preview",
+      "success_criteria": "The reading list preview heading is visible",
+      "assertions": [{"type":"element_visible","role":"heading","name":"Reading list preview"}],
+      "capture": "preview",
+      "capture_full_page": true
+    }
+  ]
+}
+```
+
+Match value keys to field labels. The runner provides length, multiline status and exact-match hints for known fields. The page itself may still expose private input. Only use data appropriate for your provider.
+
+### Automatic action screenshots
 
 Add `--screenshots` to a goal or plan to save viewport PNGs in a unique, Git-ignored folder under `.traces/`. For example, with a configured provider, run the [GitHub research plan](research.md).
 

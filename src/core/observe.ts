@@ -138,6 +138,9 @@ interface SnapshotRow {
   indent?: number;
   href?: string;
   src?: string;
+  placeholder?: string;
+  multiline?: boolean;
+  valueKnown?: boolean;
   value?: string;
   type?: string;
   section?: string;
@@ -153,6 +156,7 @@ interface SnapshotRow {
 }
 
 interface Snapshot {
+  busy?: boolean;
   url: string;
   title?: string;
   rows: SnapshotRow[];
@@ -177,6 +181,9 @@ function snapshotRow(r: SnapshotRow): Row {
     href: r.href || "",
     src: r.src || "",
     value: r.value ?? "",
+    placeholder: r.placeholder,
+    multiline: r.multiline,
+    valueKnown: r.valueKnown ?? r.value !== undefined,
     type: r.type || "",
     section: r.section || "",
     expanded: flag(r.expanded),
@@ -241,6 +248,7 @@ export async function observe(
         rows: usable,
         allRows: rows,
         truncated: Boolean(snap.truncated),
+        busy: snap.busy,
         visibleText: snap.text ?? "",
         excerpt,
         scroll: snap.scroll ?? null,
@@ -255,6 +263,8 @@ export async function observe(
 export function observationSignature(
   obs:
     | (Pick<Observation, "url" | "title" | "scroll"> & {
+        excerpt?: string;
+        busy?: boolean;
         rows: ReadonlyArray<Pick<Row, "role" | "name" | "value" | "disabled" | "expanded" | "checked" | "selected">>;
       })
     | null
@@ -266,6 +276,8 @@ export function observationSignature(
     obs.title,
     obs.scroll?.y,
     obs.scroll?.height,
+    obs.excerpt,
+    obs.busy,
     obs.rows.length,
     // The disabled flag counts: filling the last required field enables Save
     // and changes nothing else, and that is progress.
