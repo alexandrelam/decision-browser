@@ -225,7 +225,7 @@ export async function observe(
     const res = await callTool("browser_snapshot", {
       tabId,
       depth: opts.depth ?? 30,
-      ...(opts.fullText ? { full_text: true, text_chars: excerptChars } : {}),
+      ...(opts.fullText ? { full_text: true, text_chars: opts.maxChars ?? excerptChars } : {}),
       ...(opts.map ? { map: true } : {}),
     });
     const text = resultText(res);

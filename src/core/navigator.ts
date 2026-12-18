@@ -5,7 +5,8 @@ export { buildRequest, answersFor } from "../prompts/navigation.ts";
 export { validate, valueFitsField, defaultOption } from "./validation.ts";
 export { domainAllowed, hostOf, urlContradicts, navigatesAway } from "./verification.ts";
 import { boundedRun } from "./budgets.ts";
-import { matches, type Assertion } from "./verification.ts";
+import { assessPage, navigationCandidate } from "./completion.ts";
+import { type Assertion } from "./verification.ts";
 import { retryTarget } from "./recovery.ts";
 // The caller supplies the plan and values. The decision model chooses an operation
 // and target per step. The navigator validates both before invoking the browser.
@@ -24,7 +25,7 @@ import {
   type PageReading,
 } from "./explore.ts";
 import { termsFrom, lexicalScore, prefilter } from "./relevance.ts";
-import { buildQuestions, questionsError, compactAnswer } from "./questions.ts";
+import { buildQuestions, questionsError, compactAnswer, recoverNumbers } from "./questions.ts";
 import { EVIDENCE_SUFFIX, splitPassages, numberedText, evidenceQuestions, pickEvidence } from "./evidence.ts";
 
 import { createTrace } from "./trace.ts";
@@ -155,6 +156,7 @@ interface Carry {
 }
 
 interface ActionStep {
+  operation_alternative?: { choice: string; p: number };
   alternatives?: ReturnType<typeof topTargets>;
   i: number;
   operation: string;
@@ -179,7 +181,16 @@ interface Blockers {
   empty: BriefRow[];
 }
 
+interface CompletionConflict {
+  operation?: string;
+  confidence?: number;
+  satisfied: number;
+  operations: ReturnType<typeof topN>;
+  targets: ReturnType<typeof topTargets>;
+  reason: string;
+}
 interface LegResult {
+  completion_conflict?: CompletionConflict;
   alternatives?: ReturnType<typeof topTargets>;
   status: string;
   reason: string | null;
@@ -192,6 +203,8 @@ interface LegResult {
 }
 
 interface LegSummary {
+  completion_conflict?: CompletionConflict;
+  capture_warning?: string;
   screenshot?: string;
   alternatives?: ReturnType<typeof topTargets>;
   i: number;
@@ -333,6 +346,7 @@ export async function decideOnce(
     decide: (s, q) => client.decide(s, q),
   });
   const first = buildRequest(obs, short.rows, { goal, successCriteria, values, fillDefaults });
+  assessPage(obs, args.assertions, successCriteria).guide(first, false);
   let idMap = first.idMap;
   const firstRes = await client.decide(first.state, first.questions);
   let { answers } = firstRes;
@@ -519,6 +533,9 @@ async function runSubgoal(
   let lastSignature: string | null = null;
   let unchangedStreak = 0;
   let idleWaits = 0;
+  let conflictRetried = false;
+  let conflict: CompletionConflict | undefined;
+  let retry: { obs: Observation; target: Row } | undefined;
   const actionCounts = new Map<string, number>();
 
   // Failures the loop gets past on its own, instead of handing each one to
@@ -548,7 +565,7 @@ async function runSubgoal(
         extra = { ...extra, blockers: { disabled: blockers.disabled, empty: blockers.empty } };
       }
     }
-    return { status, reason, steps, recovered, ...extra };
+    return { status, reason, steps, recovered, ...(conflict ? { completion_conflict: conflict } : {}), ...extra };
   };
 
   // Observing is read-only and idempotent, so a failure is worth retrying.
@@ -597,12 +614,14 @@ async function runSubgoal(
       obs = fresh;
     }
     ctx.obs = obs;
-    if (
-      sub.assertions?.length &&
-      !urlContradicts(successCriteria, obs.url) &&
-      sub.assertions.every((a) => matches(a, obs!))
-    )
-      return stop("done", null, { satisfied: 1 });
+    const proof = assessPage(obs, sub.assertions, successCriteria);
+    if (proof.proven) return stop("done", null, { satisfied: 1 });
+    if (conflictRetried && steps.some((s) => s.operation === "CLICK"))
+      return stop("needs_help", "Navigation retry did not verify the destination. " + proof.reason);
+    const retrying = retry;
+    retry = undefined;
+    const confirmed = retrying && retryTarget(retrying.obs, obs, retrying.target, "CLICK");
+    if (retrying && !confirmed) return stop("needs_help", "Navigation target changed during completion verification.");
 
     // Describe a verified mismatch without sending the expected field value.
     const check = sub.assertions?.length === 1 ? sub.assertions[0] : undefined;
@@ -653,6 +672,7 @@ async function runSubgoal(
           { goal, successCriteria, values, fillDefaults, history: history.slice(-3) },
           ask,
         );
+        proof.guide(request, !!retrying);
         if (emptyField && short.rows.includes(field[0])) {
           request.state.field_check = {
             role: field[0].role,
@@ -684,6 +704,7 @@ async function runSubgoal(
     let exploreTrace: Record<string, unknown> | null = null;
     if (
       !carried &&
+      !proof.blocked &&
       !verdict.ok &&
       (verdict.status === "blocked" || (verdict.confidence ?? 1) < cfg.minConfidence) &&
       (answers.satisfied?.noul ?? 0) <= 0.5 &&
@@ -711,8 +732,8 @@ async function runSubgoal(
       }
     }
 
-    const contradiction = urlContradicts(successCriteria, obs.url);
-    const satisfied = sub.assertions?.length || contradiction ? 0 : (answers.satisfied?.noul ?? 0);
+    const reported = answers.satisfied?.noul ?? 0;
+    const satisfied = proof.blocked ? 0 : reported;
 
     trace.step({
       i,
@@ -725,7 +746,7 @@ async function runSubgoal(
       rows_offscreen: short.offscreen ?? null,
       truncated: obs.truncated,
       satisfied,
-      url_check: contradiction,
+      url_check: proof.blocked ? proof.reason : null,
       answers: carried ? null : answers,
       verdict: { ok: verdict.ok, status: verdict.status ?? null, reason: verdict.reason ?? null },
       operation: verdict.operation,
@@ -735,9 +756,51 @@ async function runSubgoal(
       ...(exploreTrace ? { explore: exploreTrace } : {}),
     });
 
-    // The success check now governs completion, so it is tested before the
-    // action and before any gate: if the page already satisfies the criteria,
-    // there is nothing left to do and nothing to refuse.
+    const noInteraction = steps.every((s) => s.operation === "WAIT");
+    const weakStart =
+      noInteraction &&
+      !proof.blocked &&
+      reported > 0.5 &&
+      (reported < 0.85 || (answers.operation?.choice === "DONE" && (answers.operation.confidence ?? 0) < 0.85));
+    const stalled = idleWaits > 0 && !obs.busy && verdict.operation === "WAIT";
+    const disputed =
+      proof.blocked &&
+      ((!!sub.assertions?.length && reported > 0.5) || answers.operation?.choice === "DONE" || stalled);
+    if (disputed || weakStart) {
+      const reason = weakStart
+        ? "Initial completion lacks strong evidence. Add an assertion or verify the page."
+        : (stalled
+            ? "Page unchanged and required assertions failed: "
+            : "Model reported completion but required assertions failed: ") + proof.reason;
+      conflict = {
+        operation: answers.operation?.choice,
+        confidence: answers.operation?.confidence,
+        satisfied: reported,
+        operations: topN(answers.operation?.probabilities, 3),
+        targets: topTargets(answers.click_target?.probabilities, request.idMap, 3),
+        reason,
+      };
+      const candidate =
+        disputed &&
+        !retrying &&
+        noInteraction &&
+        !conflictRetried &&
+        steps.length < maxSteps &&
+        verdict.ok &&
+        !verdict.sensitive &&
+        ["DONE", "WAIT", "CLICK"].includes(verdict.operation)
+          ? navigationCandidate(obs, request, answers, goal)
+          : undefined;
+      if (candidate && canRecover("Rechecked disputed navigation against the current page")) {
+        conflictRetried = true;
+        retry = { obs, target: candidate };
+        ctx.obs = null;
+        continue;
+      }
+      return stop("needs_help", reason);
+    }
+    if (retrying && (!verdict.ok || verdict.sensitive || verdict.operation !== "CLICK" || verdict.row !== confirmed))
+      return stop("needs_help", "Could not confirm a safe navigation action. " + proof.reason);
     if (satisfied > 0.5) {
       return stop("done", null, {
         satisfied,
@@ -747,19 +810,6 @@ async function runSubgoal(
 
     if (steps.length >= maxSteps)
       return stop("limit_reached", "Step limit of " + maxSteps + " reached for this subgoal.");
-    if (sub.assertions?.length && (answers.satisfied?.noul ?? 0) > 0.5)
-      return stop(
-        "needs_help",
-        "Model reported completion but required assertions failed: " +
-          sub.assertions
-            .filter((a) => !matches(a, obs))
-            .map((a) =>
-              a.type === "url_equals" || a.type === "url_ends_with"
-                ? a.type + " expected " + JSON.stringify(a.value) + ", got " + JSON.stringify(obs.url)
-                : a.type,
-            )
-            .join(", "),
-      );
     if (!verdict.ok)
       return stop(
         verdict.status,
@@ -836,7 +886,7 @@ async function runSubgoal(
     // A covered target is not stale: re-finding it by name returns the same
     // covered element, so it goes straight back as the failure it is.
     let target = verdict.row;
-    if (target && acted.error && !/covered:/.test(acted.error) && /stale:/i.test(acted.error)) {
+    if (!retrying && target && acted.error && !/covered:/.test(acted.error) && /stale:/i.test(acted.error)) {
       const retry = await observeNow();
       if (retry.failure) {
         ctx.obs = null;
@@ -854,6 +904,8 @@ async function runSubgoal(
         acted = await runCalls(callTool, planToolCalls(verdict.operation, again, verdict.value, tabId, { waitMs }));
       }
     }
+    if (retrying && acted.error)
+      return stop("needs_help", "Navigation retry failed. Verify the page before resuming.", { fatal: true });
     if (acted.error && (verdict.sensitive || SUBMITTING_OPERATIONS.has(verdict.operation)))
       return stop("needs_help", "Submission outcome uncertain. Verify before retrying.", { fatal: true });
     if (acted.error) {
@@ -876,7 +928,12 @@ async function runSubgoal(
             .filter((a) => a.ref !== target.ref && a.label)
             .slice(0, 2)
         : [];
+    const runner =
+      verdict.confidence < 0.9
+        ? topN(answers.operation?.probabilities, 2).find((a) => a.choice !== verdict.operation)
+        : undefined;
     steps.push({
+      ...(runner ? { operation_alternative: runner } : {}),
       ...(alternatives.length ? { alternatives } : {}),
       i: ++ctx.actionNo,
       operation: verdict.operation,
@@ -1173,8 +1230,9 @@ async function answerOnPage(
   {
     questions: allQuestions,
     finalCheck,
+    verifiedLeg,
     leg,
-  }: { questions: PageQuestion[] | null; finalCheck: string | null; leg?: number },
+  }: { questions: PageQuestion[] | null; finalCheck: string | null; leg?: number; verifiedLeg?: Subgoal },
 ): Promise<{
   answers: Record<string, CompactAnswer | null> | null;
   verified: number | null;
@@ -1183,10 +1241,13 @@ async function answerOnPage(
 }> {
   const { obs, failure } = await observeOrFail(callTool, tabId, cfg, {
     excerptChars: ANSWER_TEXT_CHARS,
+    maxChars: verifiedLeg?.assertions?.length ? 12000 : ANSWER_TEXT_CHARS,
     fullText: true,
     map: ctx.explore !== "never",
   });
   if (!obs || failure) throw new Error(failure?.reason ?? "the page could not be read");
+  if (verifiedLeg?.assertions?.length && !assessPage(obs, verifiedLeg.assertions, verifiedLeg.successCriteria).proven)
+    throw Error("Destination changed before questions could be answered.");
 
   const decide: Decide = async (state, qs) => {
     return await client.decide(state, qs);
@@ -1270,11 +1331,10 @@ async function answerOnPage(
   if (fields.length) {
     answers ??= {};
     try {
-      const result = await decide(
-        page?.text ?? obs.visibleText?.slice(0, ANSWER_TEXT_CHARS) ?? obs.excerpt,
-        buildQuestions(fields),
-      );
+      const source = page?.text ?? obs.visibleText?.slice(0, ANSWER_TEXT_CHARS) ?? obs.excerpt;
+      const result = await decide(source, buildQuestions(fields));
       for (const field of fields) answers[field.key] = compactAnswer(result.answers[field.key]);
+      await recoverNumbers(decide, source, fields, answers);
     } catch (err) {
       for (const field of fields) answers[field.key] = { error: errorMessage(err) };
     }
@@ -1407,7 +1467,7 @@ export async function navigate(
       // The final page, so the caller can carry on without spending a turn on
       // read_page just to find out where the loop left the tab.
       ...(answers ? { answers } : {}),
-      ...(answers && answersNote ? { answers_note: answersNote } : {}),
+      ...(answersNote ? { answers_note: answersNote } : {}),
       ...(answers && coverage ? { coverage } : {}),
       ...(blockers ? { blockers } : {}),
       ...(remaining ? { remaining_subgoals: remaining } : {}),
@@ -1501,6 +1561,7 @@ export async function navigate(
       status: leg.status,
       steps: leg.steps,
       reason: leg.reason,
+      ...(leg.completion_conflict ? { completion_conflict: leg.completion_conflict } : {}),
       ...(leg.alternatives ? { alternatives: leg.alternatives } : {}),
       ...(leg.blockers ? { blockers: leg.blockers } : {}),
       ...(leg.recovered?.length ? { recovered: leg.recovered } : {}),
@@ -1517,7 +1578,10 @@ export async function navigate(
         summary.status = leg.status = "needs_help";
         summary.reason = leg.reason = resultText(shot);
         leg.fatal = true;
-      } else summary.screenshot = resultText(shot);
+      } else {
+        summary.screenshot = resultText(shot);
+        if (typeof shot === "object" && shot.capture_warning) summary.capture_warning = shot.capture_warning;
+      }
     }
     legs.push(summary);
     allSteps.push(...leg.steps);
@@ -1527,10 +1591,13 @@ export async function navigate(
     // that motivated this. Not asked of a skipped leg, whose page is whatever
     // an earlier leg left. The step observation is kept, not replaced, so the
     // next leg's carried decision still applies.
-    if (sub.questions && !skip && !leg.fatal && !budget.expired()) {
+    if (sub.questions && leg.status !== "done" && (sub.assertions?.length || leg.completion_conflict))
+      summary.answers_note = "Skipped questions because the destination was not verified.";
+    if (sub.questions && !summary.answers_note && !skip && !leg.fatal && !budget.expired()) {
       try {
         const got = await answerOnPage(callTool, client, runCfg, ctx, trace, tabId, {
           questions: sub.questions,
+          verifiedLeg: sub,
           finalCheck: null,
           leg: offset + idx + 1,
         });
@@ -1591,15 +1658,20 @@ export async function navigate(
   // The caller's judgments ride in the same request. They are how a task ends
   // in verification without the caller reading the page: "is the Enable switch
   // off?" was thirteen manual calls in the audited run. final_check only
-  // judges a run that claims to be done. The questions are answered whatever
-  // the outcome, marked when the page is where a leg stopped: withholding them
-  // cost a second call ("stay on this page; do nothing") just to ask them.
+  // judges a run that claims to be done. Skip questions on an unverified destination.
   const checkEnd = status === "done" ? finalCheck : null;
-  if (!budget.expired() && (checkEnd || questions)) {
+  if (
+    questions &&
+    status !== "done" &&
+    (subgoals.at(-1)?.assertions?.length || stoppedLeg?.assertions?.length || legs.at(-1)?.completion_conflict)
+  )
+    answersNote = "Skipped questions because the destination was not verified.";
+  if (!budget.expired() && !answersNote && (checkEnd || questions)) {
     try {
       const got = await answerOnPage(callTool, client, runCfg, ctx, trace, tabId, {
         questions,
         finalCheck: checkEnd,
+        verifiedLeg: status === "done" ? subgoals.at(-1) : undefined,
       });
       ctx.obs = got.obs;
       answers = got.answers;

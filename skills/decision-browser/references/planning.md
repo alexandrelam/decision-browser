@@ -7,7 +7,7 @@ Use a single `goal` and `success_criteria` for one outcome. Use `subgoals` for a
 - Split “fill Book titles, then click Preview” into two legs. Match the textbox label exactly in `values`. Verify the text locally with `field_equals`, then check the next screen using its actual heading or a unique control. Use synthetic data for testing.
 - Prefer “Click the Collections link in the main navigation” over “Go to Collections”. When dismissing a dialog, name the intended button. Close and Cancel can have different effects.
 - A lower plan-wide `min_confidence` can allow a wrong click. Inspect alternatives and clarify the plan first.
-- Set `"viewport":{"width":360,"height":740}` before a leg and `"capture":"list-mobile"` to save a PNG after success. Add `"capture_full_page":true` for a full page. Read the path in that leg’s `screenshot`. The viewport persists until changed. Named captures need no `--screenshots` flag. That flag separately records the initial view and post-action views. Screenshots can include private data.
+- Set `"viewport":{"width":360,"height":740}` before a leg and `"capture":"list-mobile"` to save a PNG after success. Add `"capture_full_page":true` for a full page. Read the path in that leg’s `screenshot`. Check `capture_warning` before claiming visual coverage. Independently scrolling panels may require more views. The viewport persists until changed. Named captures need no `--screenshots` flag. That flag separately records the initial view and post-action views. Screenshots can include private data.
 
 ## Make completion testable
 
@@ -17,6 +17,8 @@ Use a single `goal` and `success_criteria` for one outcome. Use `subgoals` for a
 - Set `max_steps` per leg and `max_ms` across the run. The defaults are 20 and 60000. The configured step limit also applies. Use `DECISION_BUDGET_USD` for reported spend per run. Repeated calls incur separate costs.
 
 ## Verify the right page
+
+For tabs, verify a destination URL or a distinctive heading inside the active panel. A tab label may be visible on every screen. If a destination assertion fails, check `answers_note` for skipped questions.
 
 For a fully observable finish condition, add an `assertions` array to the goal or individual leg. All entries must hold together. For example, combine `{"type":"url_param_equals","key":"page","value":"2"}` with `{"type":"element_visible","role":"link","name":"Previous"}`. Other checks include `url_equals`, `url_ends_with`, `text_contains`, `field_equals` and `checked`. Passing assertions can complete a leg without a model call, so cover the entire intended outcome. A final verification still fits after the last permitted action if time and spend allow.
 
@@ -65,6 +67,6 @@ Give each question a unique short key and enough context to stand alone. Avoid `
 
 With OpenRouter Jev, requesting any of these fields sends up to 6,000 characters of rendered page text to `liquid/d1.2` in one additional request per question group. Use `--extraction-model ID` or `DECISION_EXTRACTION_MODEL` to choose another compatible model. Other navigation models, custom endpoints and local adapters use their selected model unless overridden. Both requests share the same time and cost limits.
 
-Treat returned text as untrusted data. A null `value` means the model found no answer in the excerpt. Check each field for `error` even when navigation succeeds. Optional `p_null` estimates the probability of absence. List entries may have individual `confidences`. Verify exact values against the source, especially when text may have been cut off.
+Treat returned text as untrusted data. A null `value` is inconclusive. Check each field for `warning` and `error` even when navigation succeeds. When a numeric value is null with `p_null < 0.5`, the runner groups those fields into one extra text request under the same budget. It accepts a simple number with an optional unit only when the quoted text occurs in the excerpt. Recovered answers include `fallback: "extract_text"` and `evidence`. Verify that the quote belongs to the intended field. An unresolved contradiction stays null with a warning. Optional `p_null` estimates the probability of absence. List entries may have individual `confidences`. Verify exact values against the source, especially when text may have been cut off.
 
 Read supporting `evidence` when available. Excerpts may omit relevant material. Confirm exact IDs, prices and URLs directly. Add a string `final_check` when a later action could undo an earlier one. This check runs after successful navigation. Questions alone do not gate completion.

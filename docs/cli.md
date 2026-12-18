@@ -116,7 +116,7 @@ node --experimental-strip-types src/cli.ts --session qa --plan catalog.json --re
 
 Use the original plan and the same session. `--resume 3` starts at the third subgoal without reopening the starting URL. Verify the current tab first. Add `--skip-current` to start at the fourth if you completed the third manually. For an attached session reuse its name and `--pin-tab` without reconnecting. This is a new run with fresh budgets. Keep prior answers separately. The CLI does not need to store a second plan containing your input values.
 
-A model WAIT or uncertain DONE gets a short probe capped at 350 ms of browser-side waiting. On a quiet loaded page it can finish earlier. Another WAIT on the same unchanged page returns `needs_help`. A loading document or busy indicator allows up to three consecutive unchanged probes. Browser startup, model calls, snapshots and navigations have separate timings. A slow application without a loading indicator may need a later retry.
+A model WAIT or uncertain DONE gets a short probe capped at 350 ms of browser-side waiting. On a quiet loaded page it can finish earlier. Another WAIT on the same unchanged page triggers a handoff unless a verified navigation retry is available. A loading document or busy indicator allows up to three consecutive unchanged probes. Browser startup, model calls, snapshots and navigations have separate timings. A slow application without a loading indicator may need a later retry.
 
 For duplicate names specify the role and location, such as the Collections link in the navigation. A close split between same-name click targets can stop the run even above `min_confidence`. Inspect `subgoals[i].alternatives` for target refs, scopes and probabilities when the provider supplies them. Confirm the page is unchanged before acting. Avoid lowering confidence to force an ambiguous action.
 
@@ -164,7 +164,17 @@ The runner captures the first observation and the next observation after each su
 
 Screenshots are local and optional, independent of `--trace`. They add browser time and may include private content such as filled fields. Keep them private. The model still receives text observations only.
 
+Full-page capture covers the document. An independently scrolling panel can still be clipped. Check `subgoals[i].capture_warning` and inspect additional views when needed. Detection is heuristic and the runner leaves panel layout and scroll positions untouched.
+
 ## Deterministic completion
+
+Prefer a destination URL or a unique panel heading for tab navigation. A visible tab label does not prove that the tab is selected. When a check fails, the planner gets its type and relevant control or URL path, without the expected field value. Matching assertions still finish immediately.
+
+When the planner claims success despite a failed check, the runner can make one fresh decision before any interaction. This requires a unique, enabled, unselected tab or navigation link named in the goal with at least 0.9 target probability. A retry must independently authorize a click on the same target under the usual confidence, safety and domain checks. The destination must then pass verification. A failed check after a click never authorizes replaying that click.
+
+Without assertions, initial completion needs a satisfaction probability of at least 0.85. If the proposed operation is DONE, it must also reach 0.85. This extra check applies before any non-wait action. It cannot guarantee that an unverified claim is correct.
+
+A leg's `completion_conflict` records conflicting model evidence separately from executed `steps`. Check the operation distribution, conditional target scores and verification reason. `--decide --brief` includes both `operations` and `targets`. A target score alone cannot authorize an action. Run `npm run smoke:completion` for a local Chrome test with a scripted conflict, numeric fallback and nested scroll panel.
 
 For a single goal or each individual subgoal, use `assertions` to define the complete finish condition. All must match the same observation. Passing checks can finish the leg without an extra decision. A model's completion claim cannot override a failed assertion. Keep `success_criteria` consistent with the assertions since it guides the model. Put any additional semantic requirements in `final_check`.
 

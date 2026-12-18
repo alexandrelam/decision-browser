@@ -12,6 +12,7 @@ export interface ContentBlock {
 
 /** An MCP CallToolResult, as far as this code reads it. */
 export interface ToolResult {
+  capture_warning?: string;
   snapshot_ms?: number;
   content?: ContentBlock[] | undefined;
   isError?: boolean | undefined;
@@ -218,6 +219,8 @@ export interface PageQuestion {
 
 /** One answer compacted for the caller to read. */
 export interface CompactAnswer extends ExtractionAnswer {
+  fallback?: "extract_text";
+  warning?: string;
   yes?: number;
   choice?: string | undefined;
   p?: number;

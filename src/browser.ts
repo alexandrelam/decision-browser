@@ -177,6 +177,10 @@ function pageDetails(limit: number) {
             localHeading = headings.get(a) ?? "";
           }
           const title = label(a).replace(/\s+/g, " ");
+          if (kind === "tablist" && !title && !scopes.length) {
+            const parent = a.parentElement?.closest("main,form,dialog,[role=main],[role=dialog],[role=tabpanel]");
+            if (parent) localHeading = headings.get(parent) ?? "";
+          }
           if (title.toLowerCase() === localHeading.toLowerCase()) localHeading = "";
           scopes.push([kind, title].filter(Boolean).join(" "));
         }
@@ -188,6 +192,10 @@ function pageDetails(limit: number) {
       return {
         name,
         role,
+        selected:
+          role === "tab"
+            ? (el.getAttribute("aria-selected") ?? (el.getAttribute("aria-current") === "page" ? "true" : undefined))
+            : undefined,
         scope: [...scopes, localHeading].filter(Boolean).join(" / "),
         ...(field
           ? {
@@ -284,11 +292,30 @@ export function rowsFrom(snapshot: Tree, meta: Meta) {
       disabled: /\bdisabled\b/.test(flags),
       readonly: info?.readonly || /\breadonly\b/.test(flags),
       checked: /\bchecked\b/.test(flags) ? !flags.includes("checked=false") : undefined,
-      selected: /\bselected\b/.test(flags) ? !flags.includes("selected=false") : undefined,
+      selected: /\bselected\b/.test(flags)
+        ? !flags.includes("selected=false")
+        : info?.selected === "true"
+          ? true
+          : info?.selected === "false"
+            ? false
+            : undefined,
       expanded: /\bexpanded\b/.test(flags) ? !flags.includes("expanded=false") : undefined,
     });
   }
   return rows;
+}
+
+// Full document screenshots do not expand nested scrolling regions.
+function captureInfo() {
+  const clipped = Array.from(document.querySelectorAll<HTMLElement>("body *")).some(
+    (el) =>
+      el.clientHeight > 0 &&
+      el.clientWidth > 0 &&
+      el.scrollHeight > el.clientHeight + 1 &&
+      /^(auto|scroll|overlay)$/.test(getComputedStyle(el).overflowY) &&
+      getComputedStyle(el).visibility !== "hidden",
+  );
+  return { url: location.href, clipped };
 }
 
 // Reserve the filename atomically when multiple runs share a caller's directory.
@@ -393,21 +420,28 @@ export function browser(
         const [evaluation] = (await batch([
           [
             "eval",
-            guardLogin
+            (guardLogin
               ? "(" +
                 loginGate.toString() +
-                ')() ? {login:{url:location.href,headless:navigator.userAgent.includes("HeadlessChrome")}} : location.href'
-              : "location.href",
+                ')() ? {login:{url:location.href,headless:navigator.userAgent.includes("HeadlessChrome")}} : '
+              : "") + (args.full ? "(" + captureInfo.toString() + ")()" : "location.href"),
           ],
-        ])) as [{ result: string | { login: Login } }];
-        if (typeof evaluation.result !== "string") {
-          login = evaluation.result.login;
+        ])) as [{ result: string | { login: Login } | ReturnType<typeof captureInfo> }];
+        const live = evaluation.result;
+        if (typeof live !== "string" && "login" in live) {
+          login = live.login;
           throw Error("Manual login required");
         }
-        if (evaluation.result !== last.url) throw Error("Page changed before capture");
+        if ((typeof live === "string" ? live : live.url) !== last.url) throw Error("Page changed before capture");
         const path = capturePath(capture.dir, "leg-" + Number(args.index) + "-" + args.name, capture.shared);
         await batch([["screenshot", path, ...(args.full ? ["--full"] : [])]]);
         metrics.capture_ms += Date.now() - start;
+        if (args.full && typeof live !== "string" && live.clipped)
+          return {
+            content: [{ type: "text", text: path }],
+            capture_warning:
+              "Full document captured. A scrollable panel may contain offscreen content missing from this image.",
+          };
         return path;
       } else if (name === "browser_snapshot") {
         last = ready && !args.text_chars ? ready : await snapshot(Number(args.text_chars) || 12000);

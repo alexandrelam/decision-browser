@@ -23,6 +23,7 @@
     "check": "npm run lint && npm run format:check && npm run typecheck && npm test",
     "start": "node --experimental-strip-types src/cli.ts",
     "test": "node --experimental-strip-types src/test/navigator.test.ts && node --experimental-strip-types --test src/test/adapter.test.ts src/test/reliability.test.ts",
+    "smoke:completion": "node --experimental-strip-types src/test/completion.ts",
     "smoke:form": "node --experimental-strip-types src/test/form.ts",
     "smoke": "node --experimental-strip-types src/test/smoke.ts",
     "demo": "node --experimental-strip-types src/test/smoke.ts --local",

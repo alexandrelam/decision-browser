@@ -1,7 +1,7 @@
 // Convert the caller's page questions to the provider's question format.
 //
 import { extractionTypes } from "./types.ts";
-import type { Answer, PageQuestion, CompactAnswer, DecisionQuestions } from "./types.ts";
+import type { Answer, PageQuestion, CompactAnswer, DecisionQuestions, Decide } from "./types.ts";
 
 const RESERVED_KEYS = new Set(["__proto__", "model", "usage", "id"]);
 
@@ -68,6 +68,9 @@ export function compactAnswer(a: Answer | null | undefined): CompactAnswer | nul
     const { value, confidence, confidences, p_null } = a;
     return {
       value,
+      ...(value === null && p_null !== undefined && p_null < 0.5
+        ? { warning: "No value returned despite low estimated absence probability (p_null=" + p_null + ")." }
+        : {}),
       ...(confidence !== undefined ? { confidence } : {}),
       ...(confidences ? { confidences } : {}),
       ...(p_null !== undefined ? { p_null } : {}),
@@ -90,4 +93,52 @@ export function compactAnswer(a: Answer | null | undefined): CompactAnswer | nul
     return { score: r3(a.score), ...(label ? { label } : {}), confidence: r3(a.confidence ?? 0) };
   }
   return null;
+}
+
+// One extra request per page, only for contradictions. Never take the first
+// number from a sentence or let a retry discard another field's valid answer.
+export async function recoverNumbers(
+  decide: Decide,
+  source: string,
+  fields: PageQuestion[],
+  answers: Record<string, CompactAnswer | null>,
+) {
+  const missing = fields.filter(
+    (q) => q.type === "extract_number" && answers[q.key]?.value === null && (answers[q.key]?.p_null ?? 1) < 0.5,
+  );
+  if (!missing.length) return;
+  const qs = buildQuestions(
+    missing.map((q) => ({
+      ...q,
+      type: "extract_text",
+      question:
+        q.question +
+        " Copy the exact single numeric value with any displayed unit from the page. Return null if ambiguous. Do not calculate.",
+    })),
+  );
+  try {
+    const retry = await decide(source, qs);
+    for (const { key } of missing) {
+      const a = retry.answers[key];
+      if (a?.type !== "extract_text" || typeof a.value !== "string" || (a.p_null ?? 0) >= 0.5 || a.error) continue;
+      const evidence = a.value.trim();
+      const match = /^([+-]?(?:0|[1-9]\d*)(?:\.\d+)?)(?:\s+[\p{L}]{1,24})?$/u.exec(evidence);
+      if (!match) continue;
+      const value = Number(match[1]);
+      if (!Number.isFinite(value) || Math.abs(value) > Number.MAX_SAFE_INTEGER) continue;
+      const start = source.indexOf(evidence);
+      if (
+        start < 0 ||
+        /(?:[\p{L}\d.,+−–/-]|\d\s*(?:to|[–/-])\s*)$/iu.test(source.slice(0, start)) ||
+        /^(?:[\p{L}\d%–/-]|[.,]\d|\s*(?:to|[–/-])\s*\d)/iu.test(source.slice(start + evidence.length))
+      )
+        continue;
+      answers[key] = { value, evidence, fallback: "extract_text" };
+    }
+  } catch {
+    for (const { key } of missing) {
+      const original = answers[key];
+      if (original) original.warning += " Text fallback unavailable.";
+    }
+  }
 }

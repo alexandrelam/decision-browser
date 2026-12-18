@@ -20,6 +20,7 @@ function briefDecision(r: DecideOnceResult) {
     reason,
     decision_ms,
     targets: r.probabilities?.target,
+    operations: r.probabilities?.operation,
   };
 }
 async function main() {
@@ -161,6 +162,9 @@ async function main() {
                 s.operation,
                 s.target_label,
                 "p=" + s.confidence,
+                s.operation_alternative
+                  ? "(other operation " + s.operation_alternative.choice + " " + s.operation_alternative.p + ")"
+                  : "",
                 s.alternatives?.length ? "(alt " + s.alternatives[0].label + " " + s.alternatives[0].p + ")" : "",
                 s.ms + "ms",
               ]
@@ -168,11 +172,23 @@ async function main() {
                 .join(" "),
             ),
             subgoals: result.subgoals?.map(
-              ({ i, status, alternatives, screenshot, answers, reason, answers_note }) => ({
+              ({
                 i,
                 status,
                 alternatives,
                 screenshot,
+                capture_warning,
+                completion_conflict,
+                answers,
+                reason,
+                answers_note,
+              }) => ({
+                i,
+                status,
+                alternatives,
+                screenshot,
+                capture_warning,
+                completion_conflict,
                 answers,
                 reason: reason ?? undefined,
                 answers_note,

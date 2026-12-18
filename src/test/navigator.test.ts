@@ -2135,6 +2135,68 @@ await check("successful uncertain clicks include only runner-up targets", async 
   eq(out.steps?.[0].alternatives?.length, 1, "only the other button");
   eq(out.steps?.[0].alternatives?.[0].ref, "ref_2", "mapped to browser ref");
 });
+await check("disputed completion retries at most once and defers all destination questions", async () => {
+  const b = fakeBrowser({ rows: [row({ ref: "ref_1", role: "tab", name: "Loans" })] });
+  const client = fakeClient([
+    {
+      operation: choice("DONE", 0.65, { DONE: 0.65, CLICK: 0.35 }),
+      click_target: choice("e1", 1),
+      sensitive: noul(0),
+      satisfied: noul(0.99),
+    },
+  ]);
+  const questions = [{ key: "duration", type: "extract_number" as const, question: "Loan period" }];
+  const out = await navigate(b.callTool, client, CFG, {
+    tabId: 1,
+    subgoals: [
+      {
+        goal: "Open Loans",
+        success_criteria: "Loans page is active",
+        assertions: [{ type: "url_ends_with", value: "/loans" }],
+        questions,
+      },
+    ],
+    questions,
+  });
+  eq(out.status, "needs_help", "failed proof overrides the model");
+  eq(out.steps?.length, 0, "no speculative click");
+  eq(client.seen.length, 2, "no question calls or repeated retries");
+  eq(out.subgoals?.[0].completion_conflict?.operations[1]?.choice, "CLICK", "other proposal");
+  assert(out.answers_note && out.subgoals?.[0].answers_note, "both sets of questions skipped");
+});
+await check("a navigation retry cannot switch targets, submit, or override sensitivity", async () => {
+  for (const [operation, target, risk] of [
+    ["CLICK", "e2", 0],
+    ["PRESS_ENTER", "e1", 0],
+    ["CLICK", "e1", 1],
+  ] as const) {
+    const b = fakeBrowser({
+      rows: [row({ ref: "ref_1", role: "tab", name: "Loans" }), row({ ref: "ref_2", role: "tab", name: "History" })],
+    });
+    const client = fakeClient([
+      { operation: choice("DONE", 0.8), click_target: choice("e1", 1), sensitive: noul(0), satisfied: noul(0.98) },
+      { operation: choice(operation, 1), click_target: choice(target, 1), sensitive: noul(risk), satisfied: notYet },
+    ]);
+    const out = await navigate(b.callTool, client, CFG, {
+      tabId: 1,
+      goal: "Open Loans",
+      assertions: [{ type: "url_ends_with", value: "/loans" }],
+    });
+    eq(out.status, "needs_help", "retry rejected");
+    eq(
+      b.calls.some((c) => c.name === "browser_act"),
+      false,
+      "no mutation",
+    );
+  }
+});
+await check("a weak initial completion is not enough on its own", async () => {
+  const b = fakeBrowser({});
+  const client = fakeClient([{ operation: choice("DONE", 0.65), sensitive: noul(0), satisfied: noul(0.98) }]);
+  const out = await navigate(b.callTool, client, CFG, { tabId: 1, goal: "Open Loans" });
+  eq(out.status, "needs_help", "unverified");
+  eq(out.subgoals?.[0].completion_conflict?.confidence, 0.65, "model confidence visible");
+});
 const failed = results.filter((r) => !r.ok);
 console.log(
   `\n${results.length - failed.length}/${results.length} passed` +

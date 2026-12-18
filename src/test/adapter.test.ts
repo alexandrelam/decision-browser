@@ -359,3 +359,55 @@ test("named captures recheck redirects and manual login before writing", async (
     assert.equal(!!call.login(), typeof next === "object");
   }
 });
+
+import { recoverNumbers, compactAnswer } from "../core/questions.ts";
+import type { CompactAnswer, PageQuestion } from "../core/types.ts";
+
+test("numeric recovery batches only contradictory nulls and refuses unsupported or ambiguous excerpts", async () => {
+  const answers: Record<string, CompactAnswer | null> = {};
+  const fields: PageQuestion[] = [];
+  const raw: Record<string, string> = {
+    ok: "21 days",
+    range: "4–8 weeks",
+    invented: "42 hours",
+    partial: "5",
+    empty: "",
+    absent: "",
+    zero: "",
+  };
+  for (const key of Object.keys(raw)) {
+    fields.push({ key, type: "extract_number", question: key });
+    answers[key] = compactAnswer({
+      type: "extract_number",
+      value: key === "zero" ? 0 : null,
+      p_null: key === "absent" ? 0.95 : 0.04,
+    });
+  }
+  let calls = 0;
+  await recoverNumbers(
+    async (_, qs) => {
+      calls++;
+      assert.deepEqual(Object.keys(qs), ["ok", "range", "invented", "partial", "empty"]);
+      return {
+        answers: Object.fromEntries(
+          Object.keys(qs).map((k) => [k, { type: "extract_text", value: raw[k], p_null: 0.01 }]),
+        ),
+        ms: 1,
+        model: null,
+        raw: null,
+        usage: { cost: 0 },
+      };
+    },
+    "Loan period 21 days, 4–8 weeks, 15 copies",
+    fields,
+    answers,
+  );
+  assert.equal(calls, 1);
+  assert.deepEqual(answers.ok, { value: 21, evidence: "21 days", fallback: "extract_text" });
+  for (const k of ["range", "invented", "partial", "empty"]) {
+    assert.equal(answers[k]?.value, null);
+    assert.ok(answers[k]?.warning);
+  }
+  assert.equal(answers.absent?.warning, undefined);
+  assert.equal(answers.zero?.value, 0);
+});

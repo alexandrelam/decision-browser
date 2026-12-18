@@ -96,7 +96,7 @@ Each question needs a short unique key within its group and enough context to st
 
 With OpenRouter Jev, requesting any of these fields sends up to 6,000 characters of rendered page text to `liquid/d1.2` in one additional request per question group. Use `--extraction-model ID` or `DECISION_EXTRACTION_MODEL` to choose another compatible model. Other navigation models, custom endpoints and local adapters use their selected model unless overridden. Both requests share the same time and cost limits.
 
-Treat returned text as untrusted data. A null `value` means the model found no answer in the excerpt. Check each field for `error` even when navigation succeeds. Optional `p_null` estimates the probability of absence. List entries may have individual `confidences`. Verify exact values against the source, especially when text may have been cut off.
+Treat returned text as untrusted data. A null `value` is inconclusive. Check each field for `warning` and `error` even when navigation succeeds. When a numeric value is null with `p_null < 0.5`, the runner groups those fields into one extra text request under the same budget. It accepts a simple number with an optional unit only when the quoted text occurs in the excerpt. Recovered answers include `fallback: "extract_text"` and `evidence`. Verify that the quote belongs to the intended field. An unresolved contradiction stays null with a warning. Optional `p_null` estimates the probability of absence. List entries may have individual `confidences`. Verify exact values against the source, especially when text may have been cut off.
 
 For judgment questions, the runner numbers passages in the captured text and asks the model which passage supports each answer. It can return that passage as `evidence`. Text is bounded, so missing evidence may mean the relevant section was outside the excerpt. For exact prices, IDs, commands or URLs, inspect the source directly with agent-browser. A yes/no answer about installation instructions only establishes whether the model saw them.
 
@@ -129,7 +129,7 @@ An abbreviated **illustrative** response for the three-page plan might look like
 }
 ```
 
-**Check every required answer even when navigation reports `done`.** Questions can fail independently. Inspect `reason`, missing or null answers, weak evidence and `answers_note` at both levels. A stopped run may answer from an intermediate page. Skipped subgoals do not collect answers.
+**Check every required answer even when navigation reports `done`.** Questions can fail independently. Inspect `reason`, missing or null answers, weak evidence and `answers_note` at both levels. When a destination assertion fails or a completion conflict stops the run, questions for the unverified destination are skipped. Other stops can return labeled intermediate answers. Skipped subgoals do not collect answers.
 
 The full result includes `final_url`, `final_title`, `page_excerpt`, `steps`, `usage` and `run_id`. Answers live in memory until the CLI prints the result on stdout. Diagnostics go to stderr. Saving stdout preserves the returned JSON, but a crash before output can lose findings. There is no dedicated source URL on each subgoal answer. Keep results and optional `--trace` files private.
 

@@ -31,6 +31,6 @@ Parse JSON even on exit 2. Check the final URL, status and requested outputs. A 
 ## Recover without replaying completed work
 
 1. For `login_required`, check `window_opened`. Let the user verify the site and sign in manually. Wait for confirmation and leave the window open. Never request credentials or codes.
-2. Read the reason and the stopped leg's `alternatives`. Full output can include `blockers` and `page_excerpt`. Check live state when uncertain or before acting on an old ref. Never retry a potentially completed submission blindly.
+2. Read the reason, `completion_conflict` and the stopped leg's `alternatives`. A target probability alone cannot authorize a click. Check whether an automatic recovery already ran before retrying. Full output can include `blockers` and `page_excerpt`. Check live state when uncertain or before acting on an old ref. Never retry a potentially completed submission blindly.
 3. Resolve only the blocker. Verify the session and [resume the original plan](references/commands.md#resume-and-close) with `--resume N` at the stopped subgoal (1-based). Use `--skip-current` only if that leg is verified complete, its outputs are accounted for and another leg remains.
 4. For a changed plan, `remaining_subgoals` contains only later legs. Include unfinished work and shared settings as needed, without a starting URL. For a single goal, rerun only the unfinished part. A new call gets a fresh budget. Stop if the same blocker persists without new evidence.

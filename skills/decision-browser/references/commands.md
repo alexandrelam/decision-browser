@@ -16,7 +16,7 @@ node --experimental-strip-types src/cli.ts --url https://example.com --goal "Che
 
 Use `--plan-json '{"goal":"Open the catalog"}'` in a POSIX shell for a short public task on the current page. Shell history and process listings can expose arguments. Prefer a plan file for reusable workflows or when quoting is awkward.
 
-Use `--compact` to keep usage, answers and full steps without duplicating them. Each leg's `step_indices` points to the global step numbers. Use `--decide --brief` to preview one action and its target distribution. On uncertain successful actions, review any runner-up targets before relying on the result. Add `--capture-dir PATH` to the initial and resumed commands to collect requested captures together. Repeated names get numeric suffixes. Keep the folder private.
+Use `--compact` to keep usage, answers and full steps without duplicating them. Each leg's `step_indices` points to the global step numbers. Use `--decide --brief` to compare proposed operations and conditional target probabilities. `--quiet` hides the provider notice only. It does not prevent transmission. On uncertain successful actions, review any runner-up targets before relying on the result. Add `--capture-dir PATH` to the initial and resumed commands to collect requested captures together. Repeated names get numeric suffixes. Keep the folder private.
 
 Add `--brief` to see one line per action inside JSON, plus status, answers, alternatives and named capture paths. Omit it for detailed step objects, budget usage, page excerpts, blockers and remaining legs. Avoid rerunning actions just to get a more verbose report. The optional Node flag `--disable-warning=ExperimentalWarning` keeps provider notices and errors visible.
 
